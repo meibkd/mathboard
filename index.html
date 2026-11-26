@@ -751,12 +751,21 @@
     }
     .sticky-mask-bar button:hover { background: rgba(0,0,0,0.12); }
     
+    /* 【v15 定位點與格線 100% 同步】：以邏輯座標換算的 CSS 變數繪製底紙，老師端與學生端無論螢幕大小，藍線/紅線/方格皆與筆跡精準對齊！ */
+    #sticky-canvas-wrap {
+      --paper-margin-x: 35px;
+      --paper-margin-end: 36.5px;
+      --paper-line-step: 28px;
+      --paper-line-thick: 27px;
+      --paper-grid-x: 23px;
+      --paper-grid-y: 23px;
+    }
     .paper-lined {
       background-color: #fdfaf0;
       background-image: 
-        linear-gradient(90deg, transparent 34px, #ff8a80 34px, #ff8a80 36px, transparent 36px),
-        linear-gradient(180deg, transparent 27px, #bbdefb 27px, #bbdefb 28px);
-      background-size: 4000px 100%, 100% 28px;
+        linear-gradient(90deg, transparent var(--paper-margin-x, 35px), #ff8a80 var(--paper-margin-x, 35px), #ff8a80 var(--paper-margin-end, 36.5px), transparent var(--paper-margin-end, 36.5px)),
+        linear-gradient(180deg, transparent var(--paper-line-thick, 27px), #bbdefb var(--paper-line-thick, 27px), #bbdefb var(--paper-line-step, 28px));
+      background-size: 4000px 100%, 100% var(--paper-line-step, 28px);
       background-repeat: no-repeat, repeat;
     }
     .paper-grid {
@@ -764,7 +773,7 @@
       background-image: 
         linear-gradient(to right, #cfd8dc 1px, transparent 1px),
         linear-gradient(to bottom, #cfd8dc 1px, transparent 1px);
-      background-size: 22px 22px;
+      background-size: var(--paper-grid-x, 23px) var(--paper-grid-y, 23px);
     }
     .paper-blank { background-color: #fdfaf0; background-image: none; }
 
@@ -820,6 +829,24 @@
     #presence-count { background: #4CAF50; color: white; padding: 4px 10px; border-radius: 15px; font-weight: bold; font-size: 13px; }
 
     body.is-student .teacher-only { display: none !important; }
+    body.is-teacher .student-only { display: none !important; }
+    body.is-student.is-locked .student-only { display: none !important; }
+
+    /* 【v15】：下課確認與省流量清理視窗 */
+    #logout-confirm-modal {
+      display: none; position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      background: rgba(0,0,0,0.78); z-index: 10000010; align-items: center; justify-content: center;
+    }
+    .logout-modal-box {
+      background: #2b2b2b; color: white; padding: 24px; border-radius: 18px;
+      width: 92%; max-width: 460px; box-shadow: 0 15px 50px rgba(0,0,0,0.85);
+      border: 2px solid #ff9800; text-align: center;
+    }
+    .logout-modal-box h3 { margin: 0 0 10px 0; font-size: 21px; color: #ffeb3b; }
+    .logout-modal-box p { margin: 0 0 16px 0; font-size: 14px; color: #ddd; line-height: 1.6; text-align: left; background: #1f1f1f; padding: 12px; border-radius: 10px; border: 1px solid #444; }
+    .logout-action-btn {
+      width: 100%; padding: 13px; font-size: 15px; border-radius: 10px; margin-bottom: 10px; color: #fff;
+    }
     /* 學生端永遠只看到筆記畫面，看不到任何筆記功能鍵與調整把手 */
     body.is-student #sticky-bottom-controls,
     body.is-student .sticky-toolbar,
@@ -1137,6 +1164,20 @@
     </div>
   </div>
 
+  <!-- 【v15】：下課確認視窗（可一鍵清空本堂講義與筆跡省流量，100% 保留筆記庫與解題庫） -->
+  <div id="logout-confirm-modal">
+    <div class="logout-modal-box">
+      <h3>🚪 確定要結束本堂課程嗎？</h3>
+      <p>
+        關閉教室後，所有學生將會退回登入大廳並釋放此教室空間。<br><br>
+        💡 <b>省流量建議：</b>若這份講義已講完，建議選擇「清空本堂講義與筆跡」，可大幅減少 Firebase 雲端流量消耗；您的 <b>「📂 筆記庫」、「📦 解題庫」與「📓 隨堂重點本」皆會 100% 完整保留！</b>
+      </p>
+      <button class="logout-action-btn" style="background: #d32f2f;" onclick="confirmLogoutTeacher(true)">🧹 結束課程並清空本堂講義與筆跡（推薦）</button>
+      <button class="logout-action-btn" style="background: #1976D2;" onclick="confirmLogoutTeacher(false)">📦 僅結束課程（保留講義與板書供下節續講）</button>
+      <button class="logout-action-btn" style="background: #666; margin-bottom: 0;" onclick="closeLogoutConfirmModal()">取消，繼續上課</button>
+    </div>
+  </div>
+
   <div id="ai-result-modal">
     <h3>
       <span id="ai-modal-title">✨ AI 數學助教分析結果</span>
@@ -1307,7 +1348,7 @@
   <div id="student-timer-float">00:00</div>
 
   <div id="pin-overlay">
-    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v14</span></h1>
+    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v15</span></h1>
     <p>請輸入老師提供的 4 位數加入碼</p>
     <input type="number" id="pin-input" placeholder="0000" inputmode="numeric">
     <button id="btn-join" onclick="verifyPin()">進入教室</button>
@@ -1315,7 +1356,7 @@
   </div>
 
   <div id="toolbar">
-    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v14</div>
+    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v15</div>
 
     <div id="teacher-pin-display" class="teacher-only" style="background: #E91E63; color: white; padding: 4px 10px; border-radius: 15px; font-weight: bold; font-size: 13px;">🔑 加入碼: ----</div>
     <div id="presence-count" class="teacher-only" title="目前已連線的學生人數">👥 學生 0 人</div>
@@ -1335,7 +1376,7 @@
 
     <button class="tool-btn student-tool" id="btn-line" onclick="setMode('line', this)">📏 直線</button>
     
-    <div class="dropdown student-tool">
+    <div class="dropdown teacher-only">
       <button class="tool-btn" id="btn-shape" onclick="toggleShapeDropdown(event)" style="background: #9c27b0; color: white;">📐 幾何 ▼</button>
       <div class="dropdown-content" id="shape-dropdown-menu">
         <button onclick="setShapeMode('circle', '⚪ 圓形')">⚪ 圓形</button>
@@ -1346,15 +1387,16 @@
       </div>
     </div>
 
-    <button class="tool-btn student-tool" id="btn-voice-text" onclick="setMode('text', this)" style="background: #009688; color: white;" title="點擊白板游標處可輸入文字或網址並置中貼上">🎤 文字/網址</button>
-    <button class="tool-btn student-tool" id="btn-select-text" onclick="setMode('select-text', this)" style="background: #0288D1; color: white;" title="可複製講義文字、點擊連結開網頁，或拖曳貼上物件的右下角縮放與頂部旋轉">👆 選字/調物件</button>
-    <button class="tool-btn student-tool" onclick="quickPasteToBoard()" style="background: #26A69A; color: white;" title="將剪貼簿複製的「圖片、網址、文字、連結」直接在游標位置置中貼上 (支援 Ctrl+V)">📋 貼上</button>
+    <button class="tool-btn teacher-only" id="btn-voice-text" onclick="setMode('text', this)" style="background: #009688; color: white;" title="點擊白板游標處可輸入文字或網址並置中貼上">🎤 文字/網址</button>
+    <button class="tool-btn teacher-only" id="btn-select-text" onclick="setMode('select-text', this)" style="background: #0288D1; color: white;" title="可複製講義文字、點擊連結開網頁，或拖曳貼上物件的右下角縮放與頂部旋轉">👆 選字/調物件</button>
+    <button class="tool-btn teacher-only" onclick="quickPasteToBoard()" style="background: #26A69A; color: white;" title="將剪貼簿複製的「圖片、網址、文字、連結」直接在游標位置置中貼上 (支援 Ctrl+V)">📋 貼上</button>
     <input type="file" id="paste-img-input" accept="image/*" style="display: none;">
-    <button class="tool-btn student-tool" onclick="document.getElementById('paste-img-input').click()" style="background: #00ACC1; color: white;" title="選擇圖片置中貼到目前游標位置（支援右下角拖曳縮放與旋轉）">🖼️ 貼圖片</button>
+    <button class="tool-btn teacher-only" onclick="document.getElementById('paste-img-input').click()" style="background: #00ACC1; color: white;" title="選擇圖片置中貼到目前游標位置（支援右下角拖曳縮放與旋轉）">🖼️ 貼圖片</button>
 
-    <button class="tool-btn student-tool" id="btn-laser" onclick="setMode('laser', this)">🔦 雷射</button>
-    <button class="tool-btn student-tool" onclick="toggleStickyNote()" style="background: #ffeb3b; color: #333;" id="sticky-btn">📓 重點筆記</button>
+    <button class="tool-btn teacher-only" id="btn-laser" onclick="setMode('laser', this)">🔦 雷射</button>
+    <button class="tool-btn teacher-only" onclick="toggleStickyNote()" style="background: #ffeb3b; color: #333;" id="sticky-btn">📓 重點筆記</button>
     <button class="tool-btn student-tool" id="btn-move" onclick="setMode('move', this)" style="background: #ff9800; color: white;">🖐️ 移動</button>
+    <button class="student-only" id="btn-student-undo" onclick="undoStudentOwnMainStroke()" style="background: #607D8B; color: white;" title="只退回自己剛剛寫的上一筆，不會影響老師或同學">↩️ 復原我的</button>
     
     <button class="tool-btn teacher-only" id="btn-zoom-rect" onclick="setMode('zoom-rect', this)" style="background: #E91E63; color: white;">🔍 框選放大</button>
     <button class="tool-btn teacher-only" id="btn-lasso" onclick="setMode('lasso', this)" style="background: #673AB7; color: white;" title="框選算式觸發 AI 轉公式、批改或出類題">✨ AI 套索</button>
@@ -1531,8 +1573,9 @@
       <button class="f-btn" id="f-hl-pink" onclick="setHighlighter('#ff80ab', document.getElementById('hl-pink'))" title="螢光粉 (拉長停頓變直線)" style="background:#ff80ab; color:#333; border-radius:8px; font-size:13px; font-weight:bold;">🖍️粉</button>
 
       <button class="f-btn" id="f-btn-eraser" onclick="setColor('white', document.getElementById('btn-eraser'))" title="橡皮擦 (再按取消)">🧽</button>
-      <button class="f-btn" id="f-btn-text" onclick="setMode('text', document.getElementById('btn-voice-text'))" title="語音/文字/貼網址 (再按取消)" style="background: #009688;">🎤</button>
-      <button class="f-btn" id="f-btn-sticky" onclick="toggleStickyNote()" title="GoodNotes 重點筆記本 (再按關閉)" style="background: #FF9800;">📓</button>
+      <button class="f-btn student-only" id="f-btn-student-undo" onclick="undoStudentOwnMainStroke()" title="只退回自己剛寫的上一筆" style="background: #607D8B;">↩️</button>
+      <button class="f-btn teacher-only" id="f-btn-text" onclick="setMode('text', document.getElementById('btn-voice-text'))" title="語音/文字/貼網址 (再按取消)" style="background: #009688;">🎤</button>
+      <button class="f-btn teacher-only" id="f-btn-sticky" onclick="toggleStickyNote()" title="GoodNotes 重點筆記本 (再按關閉)" style="background: #FF9800;">📓</button>
     </div>
     <div id="f-drag-handle-bottom" title="拖曳移動位置"></div>
   </div>
@@ -1588,7 +1631,61 @@
       }
     });
 
-    const ACCESS_KEY = "fsjh9158"; 
+    // 【v15 安全強化】：教師控制代碼改用加鹽 SHA-256 雜湊比對，原始碼不殘留任何明碼密碼
+    const ACCESS_KEY_SALT = "mb_fsjh_2026_salt:";
+    const ACCESS_KEY_HASH = "de12b9d58988bb26a785ce0668861d27f5099d148d45239ef895402db9f88472";
+
+    function sha256HexSync(str) {
+      const utf8 = unescape(encodeURIComponent(str));
+      const K = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+      ];
+      let H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+      const bytes = [];
+      for (let i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
+      const bitLen = bytes.length * 8;
+      bytes.push(0x80);
+      while ((bytes.length % 64) !== 56) bytes.push(0);
+      const hiBits = Math.floor(bitLen / 0x100000000);
+      const loBits = bitLen >>> 0;
+      bytes.push((hiBits>>>24)&255,(hiBits>>>16)&255,(hiBits>>>8)&255,hiBits&255,(loBits>>>24)&255,(loBits>>>16)&255,(loBits>>>8)&255,loBits&255);
+      const w = new Array(64);
+      for (let i = 0; i < bytes.length; i += 64) {
+        for (let t = 0; t < 16; t++) {
+          w[t] = ((bytes[i+t*4]<<24)|(bytes[i+t*4+1]<<16)|(bytes[i+t*4+2]<<8)|bytes[i+t*4+3]) >>> 0;
+        }
+        for (let t = 16; t < 64; t++) {
+          const s0 = (((w[t-15]>>>7)|(w[t-15]<<25)) ^ ((w[t-15]>>>18)|(w[t-15]<<14)) ^ (w[t-15]>>>3)) >>> 0;
+          const s1 = (((w[t-2]>>>17)|(w[t-2]<<15)) ^ ((w[t-2]>>>19)|(w[t-2]<<13)) ^ (w[t-2]>>>10)) >>> 0;
+          w[t] = (w[t-16] + s0 + w[t-7] + s1) >>> 0;
+        }
+        let [a,b,c,d,e,f,g,h] = H;
+        for (let t = 0; t < 64; t++) {
+          const S1 = (((e>>>6)|(e<<26)) ^ ((e>>>11)|(e<<21)) ^ ((e>>>25)|(e<<7))) >>> 0;
+          const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+          const temp1 = (h + S1 + ch + K[t] + w[t]) >>> 0;
+          const S0 = (((a>>>2)|(a<<30)) ^ ((a>>>13)|(a<<19)) ^ ((a>>>22)|(a<<10))) >>> 0;
+          const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+          const temp2 = (S0 + maj) >>> 0;
+          h = g; g = f; f = e; e = (d + temp1) >>> 0;
+          d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+        }
+        H = [(H[0]+a)>>>0,(H[1]+b)>>>0,(H[2]+c)>>>0,(H[3]+d)>>>0,(H[4]+e)>>>0,(H[5]+f)>>>0,(H[6]+g)>>>0,(H[7]+h)>>>0];
+      }
+      return H.map(v => ('00000000' + v.toString(16)).slice(-8)).join('');
+    }
+
+    function verifyTeacherAccessCode(rawCode) {
+      if (!rawCode) return false;
+      return sha256HexSync(ACCESS_KEY_SALT + String(rawCode).trim()) === ACCESS_KEY_HASH;
+    }
     const CLASS_TIMEOUT_MS = 45 * 60 * 1000; 
 
     let isTeacher = false; 
@@ -1616,7 +1713,7 @@
     let lastCursorBoardPos = { x: 500, y: 380 };
     let hasTrackedCursor = false;
 
-    const APP_VERSION = 'v14';
+    const APP_VERSION = 'v15';
     const urlParams = new URLSearchParams(window.location.search);
     const roomID = urlParams.get('room') || '教室1';
 
@@ -1841,7 +1938,7 @@
     }
 
     function scalePastedBoardItem(strokeKey, deltaScale) {
-      if (!isTeacher && isLocked) return;
+      if (!isTeacher) return;
       if (!cachedDrawingData || !cachedDrawingData[strokeKey]) return;
       const item = cachedDrawingData[strokeKey];
       const curScale = typeof item.scale === 'number' ? item.scale : 1.0;
@@ -1851,7 +1948,7 @@
     }
 
     function rotatePastedBoardItem(strokeKey, deltaDeg) {
-      if (!isTeacher && isLocked) return;
+      if (!isTeacher) return;
       if (!cachedDrawingData || !cachedDrawingData[strokeKey]) return;
       const item = cachedDrawingData[strokeKey];
       const curRot = typeof item.rotation === 'number' ? item.rotation : 0;
@@ -1861,7 +1958,7 @@
     }
 
     function deletePastedBoardItem(strokeKey) {
-      if (!isTeacher && isLocked) return;
+      if (!isTeacher) return;
       const item = cachedDrawingData?.[strokeKey];
       if (item && isTeacher) {
         actionRedoStack = [];
@@ -1896,7 +1993,7 @@
     }
 
     async function quickPasteToBoard(directText = null) {
-      if (!isTeacher && isLocked) return;
+      if (!isTeacher) return;
       const centerPos = getPasteTargetCenterPos();
 
       if (!directText && preferLassoClipOnPaste && copiedLassoClip && copiedLassoClip.dataUrl) {
@@ -1968,7 +2065,7 @@
     }
 
     window.addEventListener('paste', async (e) => {
-      if (!isTeacher && isLocked) return;
+      if (!isTeacher) return;
       const activeTag = document.activeElement ? document.activeElement.tagName : '';
       const clipItems = (e.clipboardData || window.clipboardData)?.items || [];
 
@@ -2367,15 +2464,15 @@
       if (event) event.stopPropagation();
       const inputEl = document.getElementById('teacher-code-input');
       let code = inputEl ? inputEl.value.trim() : '';
-      if (code !== ACCESS_KEY) {
+      if (!verifyTeacherAccessCode(code)) {
         code = prompt(`請輸入教師控制代碼以強制關閉「${rName}」：`) || '';
       }
-      if (code.trim() !== ACCESS_KEY) {
+      if (!verifyTeacherAccessCode(code)) {
         return alert("❌ 教師控制代碼錯誤，無法強制關閉！");
       }
       if (!confirm(`確定要強制關閉「${rName}」嗎？\n這會將該教室轉為空閒空間，並將裡面先前的老師與學生全部踢出教室外！`)) return;
 
-      if (inputEl) inputEl.value = ACCESS_KEY;
+      if (inputEl) inputEl.value = code.trim();
       await releaseClassroomSpace(rName, true);
       delete globalActiveRooms[rName];
       selectedLoginRoom = rName;
@@ -2394,10 +2491,10 @@
       }
       const inputEl = document.getElementById('teacher-code-input');
       let code = inputEl ? inputEl.value.trim() : '';
-      if (code !== ACCESS_KEY) {
+      if (!verifyTeacherAccessCode(code)) {
         code = prompt(`請輸入教師控制代碼，無縫回到「${rName}」（學生不會被踢出）：`) || '';
       }
-      if (code.trim() !== ACCESS_KEY) {
+      if (!verifyTeacherAccessCode(code)) {
         return alert("❌ 教師控制代碼錯誤，無法回到教室！");
       }
       enterRoomAsTeacher(rName, true);
@@ -2532,7 +2629,7 @@
         return alert("⚠️ 請先點選一間教室（綠燈開新課，或紅燈無縫回到原教室）！");
       }
       const code = document.getElementById('teacher-code-input').value.trim();
-      if (code !== ACCESS_KEY) {
+      if (!verifyTeacherAccessCode(code)) {
         return alert("❌ 控制代碼錯誤！");
       }
       const isOccupied = !!(globalActiveRooms[selectedLoginRoom] && !isRoomDataExpired(globalActiveRooms[selectedLoginRoom]));
@@ -2543,10 +2640,29 @@
       if (e.key === 'Enter') confirmTeacherLogin();
     });
 
+    function closeLogoutConfirmModal() {
+      const m = document.getElementById('logout-confirm-modal');
+      if (m) m.style.display = 'none';
+    }
+
+    async function confirmLogoutTeacher(clearLessonData = false) {
+      closeLogoutConfirmModal();
+      await executeLogoutTeacher(clearLessonData);
+    }
+
     async function logoutTeacher(isAutoTimeout = false) {
       if (!isAutoTimeout) {
+        const modal = document.getElementById('logout-confirm-modal');
+        if (modal) {
+          modal.style.display = 'flex';
+          return;
+        }
         if (!confirm("確定要結束課程嗎？\n這將會關閉此教室轉為可用空間，並將所有人員退回大廳。")) return;
       }
+      await executeLogoutTeacher(false);
+    }
+
+    async function executeLogoutTeacher(clearLessonData = false) {
       isKickingOut = true;
       hasEnteredClassroom = false;
       isTeacher = false;
@@ -2562,6 +2678,16 @@
       document.getElementById('pin-overlay').style.display = 'flex';
       document.getElementById('pdf-pages-container').innerHTML = '';
       if (typeof clearAllBoardTiles === 'function') clearAllBoardTiles();
+      if (clearLessonData) {
+        // 僅清除本堂課的 PDF 講義與白板塗鴉節省 Firebase 下載流量，100% 保留筆記庫、解題庫與隨堂重點本！
+        await Promise.all([
+          boardRef.child('pdfPages').remove(),
+          boardRef.child('drawing').remove(),
+          boardRef.child('viewport').remove(),
+          boardRef.child('timer').remove(),
+          boardRef.child('lottery').remove()
+        ]).catch(() => {});
+      }
       await releaseClassroomSpace(roomID, true);
       window.location.replace(`?v=${APP_VERSION}`); 
     }
@@ -3802,7 +3928,7 @@
           const isCentered = data.centered !== false;
           wrap.style.transform = (isCentered ? 'translate(-50%, -50%) ' : '') + `rotate(${itemRotation}deg)`;
 
-          if (isTeacher || !isLocked) {
+          if (isTeacher) {
             const ctrl = document.createElement('div');
             ctrl.className = 'pasted-item-controls';
             ctrl.innerHTML = `
@@ -5289,21 +5415,77 @@
       return headerH + bottomH + stuMiniH + 6;
     }
 
+    // 【v15 核心修正】：重點筆記本統一邏輯底紙規格（與匯出 PNG 完全一致），並讓學生端嚴格同步老師端邏輯寬高與底紙格線！
+    const STICKY_PAPER_MARGIN_X_LOGICAL = 54;
+    const STICKY_PAPER_LINE_STEP_LOGICAL = 44;
+    const STICKY_PAPER_GRID_STEP_LOGICAL = 36;
+
+    let syncedStickyLogicalW = null;
+    let syncedStickyLogicalH = null;
+    let lastSyncedTeacherLogicalSig = '';
+    let lastStickyPosData = null;
+
+    function updateStickyPaperVisualScale(cssW, cssH) {
+      if (!stickyWrap || !cssW || !cssH || !stickyLogicalW || !stickyLogicalH) return;
+      const sx = cssW / stickyLogicalW;
+      const sy = cssH / stickyLogicalH;
+      const marginX = STICKY_PAPER_MARGIN_X_LOGICAL * sx;
+      const marginThick = Math.max(1.4, 2 * sx);
+      const lineStep = Math.max(10, STICKY_PAPER_LINE_STEP_LOGICAL * sy);
+      const lineBorder = Math.max(1, 1.25 * sy);
+      const gridX = Math.max(10, STICKY_PAPER_GRID_STEP_LOGICAL * sx);
+      const gridY = Math.max(10, STICKY_PAPER_GRID_STEP_LOGICAL * sy);
+
+      stickyWrap.style.setProperty('--paper-margin-x', marginX.toFixed(2) + 'px');
+      stickyWrap.style.setProperty('--paper-margin-end', (marginX + marginThick).toFixed(2) + 'px');
+      stickyWrap.style.setProperty('--paper-line-step', lineStep.toFixed(2) + 'px');
+      stickyWrap.style.setProperty('--paper-line-thick', Math.max(1, lineStep - lineBorder).toFixed(2) + 'px');
+      stickyWrap.style.setProperty('--paper-grid-x', gridX.toFixed(2) + 'px');
+      stickyWrap.style.setProperty('--paper-grid-y', gridY.toFixed(2) + 'px');
+    }
+
+    function applyStickyRelativePosition(pos) {
+      if (!stickyNote || !pos) return;
+      if (stickySizeMode !== 0 || stickyHeightMode !== 0) return;
+      const minTop = getToolbarBottomY() + 6;
+      const rect = stickyNote.getBoundingClientRect();
+      const noteW = rect.width || parseInt(stickyNote.style.width) || 520;
+      const noteH = rect.height || (parseInt(stickyWrap.style.height) || 340) + getStickyChromeHeight();
+      const availW = Math.max(0, window.innerWidth - noteW - 8);
+      const availH = Math.max(0, window.innerHeight - minTop - noteH - 8);
+
+      let targetLeft = (typeof pos.left === 'number') ? pos.left : 25;
+      let targetTop = (typeof pos.top === 'number') ? pos.top : 90;
+      if (!isTeacher && typeof pos.leftRatio === 'number' && typeof pos.topRatio === 'number') {
+        targetLeft = 4 + Math.round(Math.max(0, Math.min(1, pos.leftRatio)) * availW);
+        targetTop = minTop + Math.round(Math.max(0, Math.min(1, pos.topRatio)) * availH);
+      }
+      stickyNote.style.left = Math.max(4, Math.min(4 + availW, targetLeft)) + 'px';
+      stickyNote.style.top = Math.max(minTop, Math.min(minTop + availH, targetTop)) + 'px';
+      stickyRectCache = null;
+    }
+
     function applyStickySizeLayout() {
       if (!stickyNote || !stickyWrap) return;
+      const isCurrentlyVisible = (stickyNote.style.display === 'flex');
       const minTop = getToolbarBottomY() + 6;
       const modeLogicalWidths = [800, 1320, 1520];
       const modeLogicalHeights = [540, 760, 980];
 
-      const desiredLogicalW = (stickyCustomLogicalW && stickyCustomLogicalW >= 560)
-        ? stickyCustomLogicalW
-        : (modeLogicalWidths[stickySizeMode] || 800);
-      const desiredLogicalH = (stickyCustomLogicalH && stickyCustomLogicalH >= 300)
-        ? stickyCustomLogicalH
-        : (modeLogicalHeights[stickyHeightMode] || 540);
-
-      stickyLogicalW = Math.max(560, Math.min(1850, Math.round(desiredLogicalW)));
-      stickyLogicalH = Math.max(300, Math.min(1300, Math.round(desiredLogicalH)));
+      // 學生端優先以老師端同步來的邏輯畫布寬高為唯一標準，確保座標點、底紙線與貼圖位置 100% 一致！
+      if (!isTeacher && syncedStickyLogicalW && syncedStickyLogicalH) {
+        stickyLogicalW = Math.max(560, Math.min(1850, Math.round(syncedStickyLogicalW)));
+        stickyLogicalH = Math.max(300, Math.min(1400, Math.round(syncedStickyLogicalH)));
+      } else {
+        const desiredLogicalW = (stickyCustomLogicalW && stickyCustomLogicalW >= 560)
+          ? stickyCustomLogicalW
+          : (modeLogicalWidths[stickySizeMode] || 800);
+        const desiredLogicalH = (stickyCustomLogicalH && stickyCustomLogicalH >= 300)
+          ? stickyCustomLogicalH
+          : (modeLogicalHeights[stickyHeightMode] || 540);
+        stickyLogicalW = Math.max(560, Math.min(1850, Math.round(desiredLogicalW)));
+        stickyLogicalH = Math.max(300, Math.min(1400, Math.round(desiredLogicalH)));
+      }
 
       // 先預估顯示寬度，量測標題列與下方功能列的實際高度
       const desiredCssWidths = [
@@ -5317,7 +5499,7 @@
       targetW = Math.max(320, Math.min(window.innerWidth - 16, targetW));
 
       stickyNote.style.width = targetW + 'px';
-      const chromeH = getStickyChromeHeight();
+      const chromeH = isCurrentlyVisible ? getStickyChromeHeight() : (isTeacher ? 116 : (stickyStudentCanWrite ? 76 : 42));
       const maxAvailH = Math.max(200, window.innerHeight - minTop - chromeH - 10);
 
       // 目標高度依標準比例與縱向加高模式計算
@@ -5327,7 +5509,9 @@
         maxAvailH
       ];
       let targetH;
-      if (stickyCustomLogicalH) {
+      if (!isTeacher && syncedStickyLogicalW && syncedStickyLogicalH) {
+        targetH = Math.round(targetW * (stickyLogicalH / stickyLogicalW));
+      } else if (stickyCustomLogicalH) {
         targetH = Math.round(targetW * (stickyLogicalH / stickyLogicalW));
       } else if (stickyHeightMode > 0) {
         targetH = Math.max(240, Math.min(maxAvailH, heightRatioTargets[stickyHeightMode]));
@@ -5338,13 +5522,16 @@
       let finalW = targetW;
       let finalH = Math.max(200, Math.min(maxAvailH, targetH));
 
-      // 保持 1:1 向量比例且不裁切任何已寫區域：
-      // 若為學生端或已固定自訂高度，當螢幕較矮時等比例縮小寬高以完整顯示全部筆跡；老師切換加高模式時依螢幕比例擴充邏輯高度
+      // 嚴格保持 1:1 向量長寬比：
+      // 學生端完全依老師同步的 (stickyLogicalW, stickyLogicalH) 等比縮放，絕不變形或偏移！
       if (!isTeacher) {
-        const fitScale = Math.min((window.innerWidth - 16) / stickyLogicalW, maxAvailH / stickyLogicalH);
-        const desiredScale = Math.min(finalW / stickyLogicalW, fitScale);
-        finalW = Math.max(280, Math.round(stickyLogicalW * desiredScale));
-        finalH = Math.max(180, Math.round(stickyLogicalH * desiredScale));
+        const maxStuW = Math.max(280, window.innerWidth - 16);
+        const fitScale = Math.min(maxStuW / stickyLogicalW, maxAvailH / stickyLogicalH);
+        const desiredScale = (stickySizeMode >= 1 || stickyHeightMode >= 1 || stickyCustomLogicalW || stickyCustomLogicalH)
+          ? fitScale
+          : Math.min(finalW / stickyLogicalW, fitScale);
+        finalW = Math.max(260, Math.round(stickyLogicalW * desiredScale));
+        finalH = Math.max(170, Math.round(stickyLogicalH * desiredScale));
       } else if (stickyCustomLogicalH) {
         if (targetH > maxAvailH) {
           finalH = maxAvailH;
@@ -5373,8 +5560,21 @@
       stickyWrap.style.width = finalW + 'px';
       stickyWrap.style.height = finalH + 'px';
 
+      updateStickyPaperVisualScale(finalW, finalH);
       syncStickySvgViewBox();
       setupStickyLiveCanvasBackingStore();
+
+      // 老師端一旦確定最終邏輯寬高且筆記已開啟，立刻同步到雲端讓全班學生精準對齊！
+      if (isTeacher && isCurrentlyVisible) {
+        const nextSig = `${stickyLogicalW}x${stickyLogicalH}`;
+        if (nextSig !== lastSyncedTeacherLogicalSig) {
+          lastSyncedTeacherLogicalSig = nextSig;
+          boardRef.child('stickyState').update({
+            logicalW: stickyLogicalW,
+            logicalH: stickyLogicalH
+          });
+        }
+      }
 
       const sizeLabels = ['↔️ 橫向加大', '🖥️ 全寬超大', '🔙 還原寬度'];
       const sizeBtn = document.getElementById('sticky-size-btn');
@@ -5389,6 +5589,8 @@
         const centeredTop = Math.max(minTop, Math.round(minTop + Math.max(0, (window.innerHeight - minTop - (finalH + chromeH)) / 2)));
         stickyNote.style.left = centeredLeft + 'px';
         stickyNote.style.top = centeredTop + 'px';
+      } else if (lastStickyPosData) {
+        applyStickyRelativePosition(lastStickyPosData);
       } else {
         clampStickyNotePosition();
       }
@@ -5400,14 +5602,15 @@
     function cycleStickySize() {
       stickyCustomLogicalW = null;
       const nextMode = (stickySizeMode + 1) % 3;
-      const modeLogicalWidths = [800, 1320, 1520];
       stickySizeMode = nextMode;
       applyStickySizeLayout();
       if (isTeacher) {
+        lastSyncedTeacherLogicalSig = `${stickyLogicalW}x${stickyLogicalH}`;
         boardRef.child('stickyState').update({
           sizeMode: nextMode,
           customLogicalW: null,
-          logicalW: modeLogicalWidths[nextMode]
+          logicalW: stickyLogicalW,
+          logicalH: stickyLogicalH
         });
       }
     }
@@ -5415,13 +5618,14 @@
     function cycleStickyHeight() {
       stickyCustomLogicalH = null;
       const nextHMode = (stickyHeightMode + 1) % 3;
-      const modeLogicalHeights = [540, 760, 980];
       stickyHeightMode = nextHMode;
       applyStickySizeLayout();
       if (isTeacher) {
+        lastSyncedTeacherLogicalSig = `${stickyLogicalW}x${stickyLogicalH}`;
         boardRef.child('stickyState').update({
           heightMode: nextHMode,
           customLogicalH: null,
+          logicalW: stickyLogicalW,
           logicalH: stickyLogicalH
         });
       }
@@ -5447,15 +5651,18 @@
       stickyCustomLogicalH = (typeof ch === 'number' && ch >= 300) ? ch : null;
       applyStickySizeLayout();
     });
+    boardRef.child('stickyState/logicalW').on('value', snap => {
+      const lw = snap.val();
+      syncedStickyLogicalW = (typeof lw === 'number' && lw >= 560) ? lw : null;
+      if (!isTeacher) applyStickySizeLayout();
+    });
     boardRef.child('stickyState/logicalH').on('value', snap => {
       const lh = snap.val();
-      if (!isTeacher && !stickyCustomLogicalH && typeof lh === 'number' && lh >= 300) {
-        stickyLogicalH = lh;
-        applyStickySizeLayout();
-      }
+      syncedStickyLogicalH = (typeof lh === 'number' && lh >= 300) ? lh : null;
+      if (!isTeacher) applyStickySizeLayout();
     });
 
-    // 右側（橫向）、底部（縱向）、右下角（同時雙向）拖曳調整把手（全綁 window，電腦與平板皆順暢不中斷）
+        // 右側（橫向）、底部（縱向）、右下角（同時雙向）拖曳調整把手（全綁 window，電腦與平板皆順暢不中斷）
     let stickyRightResizing = false;
     let stickyBottomResizing = false;
     let stickyCornerResizing = false;
@@ -5480,6 +5687,7 @@
         stickyNote.style.width = nextCssW + 'px';
         stickyWrap.style.width = nextCssW + 'px';
         stickyLogicalW = Math.max(560, Math.min(1850, Math.round(nextCssW * rUnitScale)));
+        updateStickyPaperVisualScale(nextCssW, stickyWrap.getBoundingClientRect().height || 340);
         syncStickySvgViewBox();
         setupStickyLiveCanvasBackingStore();
         renderCurrentStickyImages(true);
@@ -5521,6 +5729,7 @@
         const nextCssH = Math.max(190, Math.min(maxH, Math.round(bStartH + (e.clientY - bStartY))));
         stickyWrap.style.height = nextCssH + 'px';
         stickyLogicalH = Math.max(300, Math.min(1400, Math.round(nextCssH * bUnitScale)));
+        updateStickyPaperVisualScale(stickyWrap.getBoundingClientRect().width || 520, nextCssH);
         syncStickySvgViewBox();
         setupStickyLiveCanvasBackingStore();
         renderCurrentStickyImages(true);
@@ -5568,6 +5777,7 @@
         stickyWrap.style.height = nextCssH + 'px';
         stickyLogicalW = Math.max(560, Math.min(1850, Math.round(nextCssW * cUnitScale)));
         stickyLogicalH = Math.max(300, Math.min(1400, Math.round(nextCssH * cUnitScale)));
+        updateStickyPaperVisualScale(nextCssW, nextCssH);
         syncStickySvgViewBox();
         setupStickyLiveCanvasBackingStore();
         renderCurrentStickyImages(true);
@@ -6361,12 +6571,15 @@
 
         if (!isTeacher && !isRev) {
           box.classList.add(currentStickyPaperClass);
-          const leftPx = Math.round(((m.x || 0) / stickyLogicalW) * wrapW);
-          const topPx = Math.round(((m.y || 0) / stickyLogicalH) * wrapH);
+          const leftPx = ((m.x || 0) / stickyLogicalW) * wrapW;
+          const topPx = ((m.y || 0) / stickyLogicalH) * wrapH;
+          const lineStepPx = Math.max(10, STICKY_PAPER_LINE_STEP_LOGICAL * (wrapH / stickyLogicalH));
+          const gridStepX = Math.max(10, STICKY_PAPER_GRID_STEP_LOGICAL * (wrapW / stickyLogicalW));
+          const gridStepY = Math.max(10, STICKY_PAPER_GRID_STEP_LOGICAL * (wrapH / stickyLogicalH));
           if (currentStickyPaperClass === 'paper-lined') {
-            box.style.backgroundPosition = `-${leftPx}px 0px, 0px -${topPx % 28}px`;
+            box.style.backgroundPosition = `-${leftPx.toFixed(2)}px 0px, 0px -${(topPx % lineStepPx).toFixed(2)}px`;
           } else if (currentStickyPaperClass === 'paper-grid') {
-            box.style.backgroundPosition = `-${leftPx % 22}px -${topPx % 22}px`;
+            box.style.backgroundPosition = `-${(leftPx % gridStepX).toFixed(2)}px -${(topPx % gridStepY).toFixed(2)}px`;
           }
         }
 
@@ -6627,18 +6840,24 @@
     const endNoteDrag = (e) => {
       if (!isDraggingNote || e.pointerId !== activeNotePointer) return;
       isDraggingNote = false; activeNotePointer = null;
-      boardRef.child('stickyState/pos').set({ left: parseInt(stickyNote.style.left)||25, top: parseInt(stickyNote.style.top)||90 });
+      stickyRectCache = null;
+      const minTop = getToolbarBottomY() + 6;
+      const rect = stickyNote.getBoundingClientRect();
+      const leftPx = Math.round(rect.left || parseInt(stickyNote.style.left) || 25);
+      const topPx = Math.round(rect.top || parseInt(stickyNote.style.top) || 90);
+      const availW = Math.max(1, window.innerWidth - rect.width - 8);
+      const availH = Math.max(1, window.innerHeight - minTop - rect.height - 8);
+      const leftRatio = Math.max(0, Math.min(1, Math.round(((leftPx - 4) / availW) * 1000) / 1000));
+      const topRatio = Math.max(0, Math.min(1, Math.round(((topPx - minTop) / availH) * 1000) / 1000));
+      boardRef.child('stickyState/pos').set({ left: leftPx, top: topPx, leftRatio, topRatio });
     };
     window.addEventListener('pointermove', moveNoteDrag, { passive: false });
     window.addEventListener('pointerup', endNoteDrag);
     window.addEventListener('pointercancel', endNoteDrag);
     boardRef.child('stickyState/pos').on('value', snap => {
-      const pos = snap.val(); 
-      if (pos && stickySizeMode === 0) { 
-        const minTop = getToolbarBottomY() + 6;
-        stickyNote.style.left = Math.max(4, Math.min(window.innerWidth - 160, pos.left)) + 'px'; 
-        stickyNote.style.top = Math.max(minTop, Math.min(window.innerHeight - 100, pos.top)) + 'px'; 
-      }
+      const pos = snap.val();
+      lastStickyPosData = pos || null;
+      if (pos) applyStickyRelativePosition(pos);
     });
 
     // =========================================================================
@@ -7564,11 +7783,13 @@ if (currentMode === 'mask-rect') {
           if (isTeacher) {
             actionRedoStack = [];
             recordUndoAction({ kind: 'add_drawing', label: '畫筆', items: { [ref.key]: strokeData } });
+          } else if (ref && ref.key) {
+            trackStudentMainStrokeKey(ref.key);
           }
         }
       } else if (currentMode === 'highlighter') {
         const hlW = currentHighlighterWidth / currentScale;
-        if (isHlStraightened) {
+        if (isHlStraightened && allowStudentStrokePush()) {
           let endY = lastPos.y;
           if (Math.abs(lastPos.y - startPos.y) < Math.abs(lastPos.x - startPos.x) * 0.07) {
             endY = startPos.y;
@@ -7579,20 +7800,34 @@ if (currentMode === 'mask-rect') {
           ];
           const strokeData = { type: 'highlighter', points: straightPts, color: currentColor, width: hlW };
           const ref = boardRef.child('drawing').push(strokeData);
-          actionRedoStack = [];
-          recordUndoAction({ kind: 'add_drawing', label: '螢光筆', items: { [ref.key]: strokeData } });
-        } else if (currentPath.length > 0) {
+          if (isTeacher) {
+            actionRedoStack = [];
+            recordUndoAction({ kind: 'add_drawing', label: '螢光筆', items: { [ref.key]: strokeData } });
+          } else if (ref && ref.key) {
+            trackStudentMainStrokeKey(ref.key);
+          }
+        } else if (currentPath.length > 0 && allowStudentStrokePush()) {
           const strokeData = { type: 'highlighter', points: simplifyPointsForSync(currentPath), color: currentColor, width: hlW };
           const ref = boardRef.child('drawing').push(strokeData);
-          actionRedoStack = [];
-          recordUndoAction({ kind: 'add_drawing', label: '螢光筆', items: { [ref.key]: strokeData } });
+          if (isTeacher) {
+            actionRedoStack = [];
+            recordUndoAction({ kind: 'add_drawing', label: '螢光筆', items: { [ref.key]: strokeData } });
+          } else if (ref && ref.key) {
+            trackStudentMainStrokeKey(ref.key);
+          }
         }
         isHlStraightened = false;
       } else if (currentMode === 'line') {
-        const strokeData = { type: 'line', startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW };
-        const ref = boardRef.child('drawing').push(strokeData);
-        actionRedoStack = [];
-        recordUndoAction({ kind: 'add_drawing', label: '直線', items: { [ref.key]: strokeData } });
+        if (allowStudentStrokePush()) {
+          const strokeData = { type: 'line', startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW };
+          const ref = boardRef.child('drawing').push(strokeData);
+          if (isTeacher) {
+            actionRedoStack = [];
+            recordUndoAction({ kind: 'add_drawing', label: '直線', items: { [ref.key]: strokeData } });
+          } else if (ref && ref.key) {
+            trackStudentMainStrokeKey(ref.key);
+          }
+        }
       } else if (currentMode === 'shape') {
         const strokeData = { type: 'shape', shape: currentShape, startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW };
         const ref = boardRef.child('drawing').push(strokeData);
@@ -7615,6 +7850,24 @@ if (currentMode === 'mask-rect') {
     // =========================================================================
     // 【優化①：執行「↩️ 復原 (undoCanvas)」與「↪️ 還原 (redoCanvas)」】
     // =========================================================================
+    // 【v15】：學生端主白板專屬復原（僅退回自己剛剛寫的筆跡，絕不影響老師或同學）
+    let studentOwnMainStrokeKeys = [];
+    function trackStudentMainStrokeKey(key) {
+      if (!key) return;
+      studentOwnMainStrokeKeys.push(key);
+      if (studentOwnMainStrokeKeys.length > 60) studentOwnMainStrokeKeys.shift();
+    }
+
+    function undoStudentOwnMainStroke() {
+      if (isTeacher || isLocked) return;
+      if (studentOwnMainStrokeKeys.length === 0) {
+        return showCopyToast("💡 目前沒有您剛剛寫下的筆跡可退回");
+      }
+      const lastKey = studentOwnMainStrokeKeys.pop();
+      boardRef.child('drawing/' + lastKey).remove();
+      showCopyToast("↩️ 已退回您剛剛寫的上一筆！");
+    }
+
     async function undoCanvas() {
       if (!isTeacher) return;
       if (actionUndoStack.length > 0) {
@@ -8157,15 +8410,28 @@ if (currentMode === 'mask-rect') {
         closeAiModal();
         closePresetSolutionsModal();
         closeSavedNotebooksModal();
+        closeLogoutConfirmModal();
         return;
       }
 
-      if (!isTeacher) return;
       const isMod = e.ctrlKey || e.metaKey;
       if (!isMod) return;
 
       const keyLow = e.key.toLowerCase();
       const useSticky = (stickyNote && stickyNote.style.display === 'flex' && (lastActiveDrawSurface === 'sticky' || stickyNote.matches(':hover')));
+
+      if (!isTeacher) {
+        if (keyLow === 'z' && !e.shiftKey) {
+          if (useSticky && stickyStudentCanWrite) {
+            e.preventDefault();
+            undoStudentOwnStickyStroke();
+          } else if (!isLocked) {
+            e.preventDefault();
+            undoStudentOwnMainStroke();
+          }
+        }
+        return;
+      }
 
       if (keyLow === 'z' && !e.shiftKey) {
         e.preventDefault();
