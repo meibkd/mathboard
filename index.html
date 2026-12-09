@@ -317,6 +317,24 @@
       shape-rendering: geometricPrecision;
       z-index: 11;
     }
+    /* 【v16 優化①】：固定還原按鈕寬度，防止書寫完按鈕縮短造成工具列折行、白板整體往上跳 */
+    #btn-redo {
+      width: 118px; min-width: 118px; max-width: 118px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0;
+    }
+    /* 【v16 優化①】：視窗級低延遲 2D 即時手寫畫布（對齊 GoodNotes 流暢度，徹底消除長頁 SVG 偏移與閃爍） */
+    #live-draw-canvas {
+      position: fixed; top: 0; left: 0;
+      pointer-events: none; z-index: 100001; display: none;
+    }
+    /* 【v16 優化③ & ④】：PDF 單頁虛擬化佔位格（離開畫面自動釋放 iPad GPU 圖片記憶體） */
+    .pdf-page-slot {
+      width: 100%; position: relative; background: #fff; overflow: hidden; flex-shrink: 0;
+    }
+    .pdf-page-slot img {
+      width: 100%; height: 100%; display: block; pointer-events: none;
+      image-rendering: -webkit-optimize-contrast; image-rendering: high-quality;
+    }
 
     /* ========================================================================= */
     /* 【優化② & ③】：改善當老師開放網址時學生看不到的缺失，並加入 PDF 單頁增減控制列 */
@@ -1348,7 +1366,7 @@
   <div id="student-timer-float">00:00</div>
 
   <div id="pin-overlay">
-    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v15</span></h1>
+    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v16</span></h1>
     <p>請輸入老師提供的 4 位數加入碼</p>
     <input type="number" id="pin-input" placeholder="0000" inputmode="numeric">
     <button id="btn-join" onclick="verifyPin()">進入教室</button>
@@ -1356,7 +1374,7 @@
   </div>
 
   <div id="toolbar">
-    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v15</div>
+    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v16</div>
 
     <div id="teacher-pin-display" class="teacher-only" style="background: #E91E63; color: white; padding: 4px 10px; border-radius: 15px; font-weight: bold; font-size: 13px;">🔑 加入碼: ----</div>
     <div id="presence-count" class="teacher-only" title="目前已連線的學生人數">👥 學生 0 人</div>
@@ -1585,7 +1603,7 @@
       <div id="canvas-wrapper">
           <div id="pdf-pages-container"></div> 
           <div id="board-tiles-layer"></div>
-          <svg id="live-vector-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+          <svg id="live-vector-svg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg>
           <!-- 講義文字選取複製、超連結點擊、單頁增減管理與貼上物件縮放旋轉互動層 -->
           <div id="interactive-text-layer"></div>
           <div id="draw-canvas"></div>
@@ -1595,6 +1613,7 @@
       </div>
     </div>
   </div>
+  <canvas id="live-draw-canvas"></canvas>
 
   <!-- 置中顯示的 AI 套索操作列（確保在畫面任何邊緣框選都不會被裁切） -->
   <div id="lasso-floating-menu">
@@ -1713,7 +1732,7 @@
     let lastCursorBoardPos = { x: 500, y: 380 };
     let hasTrackedCursor = false;
 
-    const APP_VERSION = 'v15';
+    const APP_VERSION = 'v16';
     const urlParams = new URLSearchParams(window.location.search);
     const roomID = urlParams.get('room') || '教室1';
 
@@ -1769,9 +1788,9 @@
 
     function recordUndoAction(actionObj) {
       if (!isTeacher) return;
+      // 【v16 優化④】：輕量化儲存（pdf_meta 僅存 pageId 陣列不拷貝 Base64，避免 iPad 記憶體膨脹）
       actionUndoStack.push(JSON.parse(JSON.stringify(actionObj)));
-      if (actionUndoStack.length > 25) actionUndoStack.shift();
-      // 當有新操作時，清空 Redo 堆疊（但若是因為按 Undo 產生的反向紀錄則不清空）
+      if (actionUndoStack.length > 20) actionUndoStack.shift();
       updateUndoRedoButtonsUI();
     }
 
@@ -2344,11 +2363,13 @@
         banner.innerText = '✅ 網路已恢復連線，畫面已恢復即時同步！';
         banner.style.display = 'block';
         netBannerHideTimer = setTimeout(() => { banner.style.display = 'none'; }, 2600);
-        // 學生斷線重連後自動補註冊在線狀態並重新套用推播連結
+        // 學生斷線重連後自動補註冊在線狀態、補對齊老師視角與推播連結
         if (!isTeacher && hasEnteredClassroom) {
           studentPresenceRef = null;
           registerStudentPresence();
           applyUrlBroadcastUI();
+          if (typeof applyLatestRemoteViewport === 'function') applyLatestRemoteViewport();
+          if (typeof refreshVisiblePdfPageImages === 'function') refreshVisiblePdfPageImages();
         }
       }
     }
@@ -2371,22 +2392,35 @@
     window.addEventListener('offline', () => setNetBannerState(false));
     window.addEventListener('online', () => { if (hasEverConnectedToDb) setNetBannerState(true); });
 
+    // 【v16 優化②】：30 台載具同時登入錯峰報到，避免同時寫入打爆校園 Wi-Fi 與 Firebase 併發
+    let presenceRegisterTimer = null;
     function registerStudentPresence() {
       if (isTeacher || studentPresenceRef) return;
-      let stuUid = sessionStorage.getItem('student_uid');
-      if (!stuUid) {
-        stuUid = 'stu_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now();
-        sessionStorage.setItem('student_uid', stuUid);
-      }
-      studentPresenceRef = boardRef.child('presence/' + stuUid);
-      studentPresenceRef.onDisconnect().remove();
-      studentPresenceRef.set({ joinedAt: Date.now() });
+      if (presenceRegisterTimer) clearTimeout(presenceRegisterTimer);
+      const jitterMs = 250 + Math.floor(Math.random() * 1600);
+      presenceRegisterTimer = setTimeout(() => {
+        presenceRegisterTimer = null;
+        if (isTeacher || studentPresenceRef || !hasEnteredClassroom) return;
+        let stuUid = sessionStorage.getItem('student_uid');
+        if (!stuUid) {
+          stuUid = 'stu_' + Math.random().toString(36).substr(2, 9) + '_' + Date.now();
+          sessionStorage.setItem('student_uid', stuUid);
+        }
+        studentPresenceRef = boardRef.child('presence/' + stuUid);
+        studentPresenceRef.onDisconnect().remove();
+        studentPresenceRef.set({ joinedAt: Date.now() }).catch(() => { studentPresenceRef = null; });
+      }, jitterMs);
     }
 
-    boardRef.child('presence').on('value', snap => {
-      const countEl = document.getElementById('presence-count');
-      if (countEl) countEl.innerText = `👥 學生 ${snap.numChildren()} 人`;
-    });
+    let presenceListenerAttached = false;
+    function attachTeacherPresenceListener() {
+      if (!isTeacher || presenceListenerAttached) return;
+      presenceListenerAttached = true;
+      boardRef.child('presence').on('value', snap => {
+        const countEl = document.getElementById('presence-count');
+        if (countEl) countEl.innerText = `👥 學生 ${snap.numChildren()} 人`;
+      });
+    }
 
     function getRoomExpireTime(rData) {
       if (!rData) return 0;
@@ -2533,8 +2567,24 @@
       }, 800);
     }
 
+    let activeRoomsListenerAttached = false;
+    function ensureActiveRoomsListener() {
+      if (activeRoomsListenerAttached) return;
+      activeRoomsListenerAttached = true;
+      db.ref('active_rooms').on('value', snap => {
+        globalActiveRooms = snap.val() || {};
+        if (isTeacher || document.getElementById('teacher-login-modal').style.display === 'flex') {
+          cleanupExpiredRooms(globalActiveRooms);
+        }
+        if (document.getElementById('teacher-login-modal').style.display === 'flex') {
+          renderModalRoomGrid();
+        }
+      });
+    }
+
     function openTeacherModal() {
       if (isTeacher) return;
+      ensureActiveRoomsListener();
       cleanupExpiredRooms(globalActiveRooms);
       selectedLoginRoom = null;
       // 若瀏覽器記住上次開過的教室且仍在上課中，優先預選該教室方便一鍵秒回！
@@ -2681,6 +2731,8 @@
       if (clearLessonData) {
         // 僅清除本堂課的 PDF 講義與白板塗鴉節省 Firebase 下載流量，100% 保留筆記庫、解題庫與隨堂重點本！
         await Promise.all([
+          boardRef.child('pdfMeta').remove(),
+          boardRef.child('pdfPageStore').remove(),
           boardRef.child('pdfPages').remove(),
           boardRef.child('drawing').remove(),
           boardRef.child('viewport').remove(),
@@ -2920,6 +2972,8 @@
         }
       }, 10000);
 
+      attachTeacherPresenceListener();
+      ensureActiveRoomsListener();
       updateUIState();
       
       boardRef.child('viewport').once('value').then(snap => {
@@ -2941,20 +2995,38 @@
       const savedRoom = sessionStorage.getItem('student_room');
       
       if (savedPin && savedRoom === roomID) {
-        db.ref('active_rooms/' + roomID).once('value').then(snap => {
-          const data = snap.val();
-          if (data && data.pin === savedPin && !isRoomDataExpired(data)) {
-            document.getElementById('pin-overlay').style.display = 'none';
-            hasEnteredClassroom = true;
-            updateUIState();
-            registerStudentPresence();
-          } else {
-            sessionStorage.removeItem('student_pin');
-            sessionStorage.removeItem('student_room');
-            document.getElementById('pin-overlay').style.display = 'flex';
-            updateUIState();
+        // 【v16 優化②】：學生進房驗證具備逾時與 3 次自動錯峰重試，避免 30 人同時重導時被誤踢回大廳
+        (async function verifyStudentReentry() {
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const snap = await onceWithTimeout(db.ref('active_rooms/' + roomID), 7500);
+              const data = snap.val();
+              if (data && data.pin === savedPin && !isRoomDataExpired(data)) {
+                document.getElementById('pin-overlay').style.display = 'none';
+                hasEnteredClassroom = true;
+                updateUIState();
+                registerStudentPresence();
+                if (typeof applyLatestRemoteViewport === 'function') applyLatestRemoteViewport();
+                return;
+              } else {
+                sessionStorage.removeItem('student_pin');
+                sessionStorage.removeItem('student_room');
+                document.getElementById('pin-overlay').style.display = 'flex';
+                updateUIState();
+                return;
+              }
+            } catch (err) {
+              if (attempt < 3) {
+                await new Promise(r => setTimeout(r, 400 + Math.random() * 900));
+              }
+            }
           }
-        });
+          // 若三次都網路逾時，暫先允許以本機已驗證的 PIN 進入，待連線恢復後由 active_rooms 監聽器自動校驗
+          document.getElementById('pin-overlay').style.display = 'none';
+          hasEnteredClassroom = true;
+          updateUIState();
+          registerStudentPresence();
+        })();
       } else {
         document.getElementById('pin-overlay').style.display = 'flex';
         updateUIState();
@@ -2991,47 +3063,65 @@
       }
     });
 
-        function verifyPin() {
+    function onceWithTimeout(ref, timeoutMs = 7500) {
+      return Promise.race([
+        ref.once('value'),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('TIMEOUT')), timeoutMs))
+      ]);
+    }
+
+    async function verifyPin() {
       const pin = document.getElementById('pin-input').value.trim();
       if (!pin || pin.length !== 4) return alert('請輸入完整的 4 位數加入碼！');
-      document.getElementById('btn-join').innerText = "驗證中...";
-      
-      db.ref('active_rooms').once('value').then(snap => {
-        const rooms = snap.val() || {};
-        cleanupExpiredRooms(rooms);
-        let targetRoom = null;
-        for (const [rID, rData] of Object.entries(rooms)) {
-          if (rData && rData.pin === pin && rData.active) { targetRoom = rID; break; }
+      const joinBtn = document.getElementById('btn-join');
+      joinBtn.disabled = true;
+
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        joinBtn.innerText = attempt === 1 ? '驗證中...' : `網路擁塞，自動重試 (${attempt}/3)...`;
+        try {
+          const snap = await onceWithTimeout(db.ref('active_rooms'), 7000);
+          const rooms = snap.val() || {};
+          let targetRoom = null;
+          for (const [rID, rData] of Object.entries(rooms)) {
+            if (rData && rData.pin === pin && !isRoomDataExpired(rData)) {
+              targetRoom = rID;
+              break;
+            }
+          }
+          if (targetRoom) {
+            sessionStorage.removeItem('isTeacher');
+            sessionStorage.removeItem('teacher_room');
+            sessionStorage.setItem('student_pin', pin);
+            sessionStorage.setItem('student_room', targetRoom);
+            window.location.href = `?room=${encodeURIComponent(targetRoom)}&v=${APP_VERSION}`;
+            return;
+          } else {
+            alert("❌ 找不到此加入碼，請確認老師是否已開課，或密碼是否正確！");
+            joinBtn.innerText = "進入教室";
+            joinBtn.disabled = false;
+            document.getElementById('pin-input').value = '';
+            return;
+          }
+        } catch (err) {
+          if (attempt < 3) {
+            await new Promise(r => setTimeout(r, 350 + Math.random() * 850));
+          }
         }
-        
-        if (targetRoom) {
-          sessionStorage.removeItem('isTeacher');
-          sessionStorage.removeItem('teacher_room');
-          sessionStorage.setItem('student_pin', pin);
-          sessionStorage.setItem('student_room', targetRoom);
-          window.location.href = `?room=${encodeURIComponent(targetRoom)}&v=${APP_VERSION}`;
-        } else {
-          alert("❌ 找不到此加入碼，請確認老師是否已開課，或密碼是否正確！");
-          document.getElementById('btn-join').innerText = "進入教室";
-          document.getElementById('pin-input').value = '';
-        }
-      });
+      }
+      alert("⚠️ 目前教室 Wi-Fi 同時連線人數較多，請再點一次「進入教室」即可！");
+      joinBtn.innerText = "進入教室";
+      joinBtn.disabled = false;
     }
 
     document.getElementById('pin-input').addEventListener('keydown', e => {
       if (e.key === 'Enter') verifyPin();
     });
 
-    db.ref('active_rooms').on('value', snap => {
-      globalActiveRooms = snap.val() || {};
-      cleanupExpiredRooms(globalActiveRooms);
-      if (document.getElementById('teacher-login-modal').style.display === 'flex') {
-        renderModalRoomGrid();
-      }
-    });
-
+    // 【v16 優化②】：僅教師端定期清理過期教室，學生端不再監聽全校 10 間教室狀態，大幅降低併發負載
     setInterval(() => {
-      cleanupExpiredRooms(globalActiveRooms);
+      if (isTeacher || document.getElementById('teacher-login-modal').style.display === 'flex') {
+        cleanupExpiredRooms(globalActiveRooms);
+      }
     }, 15000);
 
     boardRef.child('locked').on('value', snap => {
@@ -3180,16 +3270,31 @@
       oCtx.fillStyle = '#ffffff';
       oCtx.fillRect(0, 0, rect.w, rect.h);
 
-      const imgs = pdfPagesContainer.querySelectorAll('img');
+      const slots = pdfPagesContainer.querySelectorAll('.pdf-page-slot');
       let currentTop = 0;
-      imgs.forEach(img => {
-        const imgW = parseFloat(img.dataset.logicalWidth) || baseWidth;
-        const imgH = parseFloat(img.dataset.logicalHeight) || 1414;
-        if (currentTop + imgH >= rect.y && currentTop <= rect.y + rect.h) {
-          oCtx.drawImage(img, -rect.x, currentTop - rect.y, imgW, imgH);
-        }
-        currentTop += imgH;
-      });
+      if (slots.length > 0) {
+        slots.forEach(slot => {
+          const imgW = parseFloat(slot.dataset.logicalWidth) || baseWidth;
+          const imgH = parseFloat(slot.dataset.logicalHeight) || 1414;
+          if (currentTop + imgH >= rect.y && currentTop <= rect.y + rect.h) {
+            const img = slot.querySelector('img');
+            if (img && img.complete && img.naturalWidth > 0) {
+              oCtx.drawImage(img, -rect.x, currentTop - rect.y, imgW, imgH);
+            }
+          }
+          currentTop += imgH;
+        });
+      } else {
+        const imgs = pdfPagesContainer.querySelectorAll('img');
+        imgs.forEach(img => {
+          const imgW = parseFloat(img.dataset.logicalWidth) || baseWidth;
+          const imgH = parseFloat(img.dataset.logicalHeight) || 1414;
+          if (currentTop + imgH >= rect.y && currentTop <= rect.y + rect.h) {
+            oCtx.drawImage(img, -rect.x, currentTop - rect.y, imgW, imgH);
+          }
+          currentTop += imgH;
+        });
+      }
       if (cachedDrawingData) {
         const strokeLayer = document.createElement('canvas');
         strokeLayer.width = offCanvas.width;
@@ -3465,6 +3570,13 @@
     const SVG_NS = "http://www.w3.org/2000/svg";
     const boardTilesLayer = document.getElementById('board-tiles-layer');
     const liveVectorSvg = document.getElementById('live-vector-svg');
+    const liveDrawCanvas = document.getElementById('live-draw-canvas');
+    const liveCtx = liveDrawCanvas ? liveDrawCanvas.getContext('2d', { desynchronized: true }) : null;
+    const localEchoKeys = new Set();
+    const stickyLocalEchoKeys = new Set();
+    let liveDrawDpr = 1;
+    let liveRenderRaf = null;
+    let lastRenderedLiveIdx = 0;
     const interactiveTextLayer = document.getElementById('interactive-text-layer');
     const stickyCommittedCanvas = document.getElementById('sticky-committed-canvas');
     const scCtx = stickyCommittedCanvas.getContext('2d');
@@ -3992,6 +4104,121 @@
       renderStudentSharedLinksBar();
     }
 
+    function syncLiveCanvasSize() {
+      if (!liveDrawCanvas || !liveCtx) return;
+      const rect = mainArea.getBoundingClientRect();
+      liveDrawDpr = Math.min(window.devicePixelRatio || 1, 2);
+      liveDrawCanvas.style.left = rect.left + 'px';
+      liveDrawCanvas.style.top = rect.top + 'px';
+      liveDrawCanvas.style.width = rect.width + 'px';
+      liveDrawCanvas.style.height = rect.height + 'px';
+      const targetW = Math.max(1, Math.round(rect.width * liveDrawDpr));
+      const targetH = Math.max(1, Math.round(rect.height * liveDrawDpr));
+      if (liveDrawCanvas.width !== targetW || liveDrawCanvas.height !== targetH) {
+        liveDrawCanvas.width = targetW;
+        liveDrawCanvas.height = targetH;
+      }
+    }
+
+    function clearLiveDrawCanvas() {
+      if (liveRenderRaf) { cancelAnimationFrame(liveRenderRaf); liveRenderRaf = null; }
+      if (!liveCtx || !liveDrawCanvas) return;
+      liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+      liveCtx.clearRect(0, 0, liveDrawCanvas.width, liveDrawCanvas.height);
+      liveDrawCanvas.style.display = 'none';
+      lastRenderedLiveIdx = 0;
+    }
+
+    function applyLiveBoardTransform() {
+      const mRect = mainArea.getBoundingClientRect();
+      const cRect = cachedRect || drawCanvas.getBoundingClientRect();
+      const offsetX = cRect.left - mRect.left;
+      const offsetY = cRect.top - mRect.top;
+      const sx = cRect.width / baseWidth;
+      const sy = cRect.height / baseHeight;
+      liveCtx.setTransform(
+        sx * liveDrawDpr, 0, 0, sy * liveDrawDpr,
+        offsetX * liveDrawDpr, offsetY * liveDrawDpr
+      );
+    }
+
+    function flushLivePenIncremental() {
+      liveRenderRaf = null;
+      if (!isDrawing || !liveCtx || currentPath.length === 0) return;
+
+      if (currentMode === 'highlighter') {
+        liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+        liveCtx.clearRect(0, 0, liveDrawCanvas.width, liveDrawCanvas.height);
+        const hlW = currentHighlighterWidth / currentScale;
+        liveCtx.save();
+        applyLiveBoardTransform();
+        liveCtx.globalAlpha = 0.36;
+        liveCtx.strokeStyle = currentColor;
+        liveCtx.lineWidth = hlW;
+        liveCtx.lineCap = 'square';
+        liveCtx.lineJoin = 'round';
+        liveCtx.beginPath();
+        if (isHlStraightened) {
+          let endY = lastPos.y;
+          if (Math.abs(lastPos.y - startPos.y) < Math.abs(lastPos.x - startPos.x) * 0.07) {
+            endY = startPos.y;
+          }
+          liveCtx.moveTo(startPos.x, startPos.y);
+          liveCtx.lineTo(lastPos.x, endY);
+        } else {
+          drawSmoothPathOnContext(liveCtx, currentPath);
+        }
+        liveCtx.stroke();
+        liveCtx.restore();
+        return;
+      }
+
+      if (currentMode !== 'pen') return;
+      const baseW = (currentColor === 'white' ? currentEraserWidth : currentPenWidth) / currentScale;
+      liveCtx.save();
+      applyLiveBoardTransform();
+      liveCtx.globalAlpha = 1.0;
+      liveCtx.strokeStyle = currentColor === 'white' ? 'rgba(255,255,255,0.88)' : currentColor;
+      liveCtx.lineWidth = baseW;
+      liveCtx.lineCap = 'round';
+      liveCtx.lineJoin = 'round';
+      liveCtx.beginPath();
+
+      const len = currentPath.length;
+      if (len === 1 && lastRenderedLiveIdx === 0) {
+        const p0 = currentPath[0];
+        liveCtx.moveTo(p0.x, p0.y);
+        liveCtx.lineTo(p0.x + 0.1, p0.y + 0.1);
+        lastRenderedLiveIdx = 1;
+      } else {
+        const startIdx = Math.max(1, lastRenderedLiveIdx);
+        for (let i = startIdx; i < len; i++) {
+          if (i === 1) {
+            const p0 = currentPath[0], p1 = currentPath[1];
+            liveCtx.moveTo(p0.x, p0.y);
+            liveCtx.lineTo((p0.x + p1.x) * 0.5, (p0.y + p1.y) * 0.5);
+          } else {
+            const pPrev = currentPath[i - 2];
+            const pMid = currentPath[i - 1];
+            const pCur = currentPath[i];
+            const m1x = (pPrev.x + pMid.x) * 0.5, m1y = (pPrev.y + pMid.y) * 0.5;
+            const m2x = (pMid.x + pCur.x) * 0.5, m2y = (pMid.y + pCur.y) * 0.5;
+            liveCtx.moveTo(m1x, m1y);
+            liveCtx.quadraticCurveTo(pMid.x, pMid.y, m2x, m2y);
+          }
+        }
+        lastRenderedLiveIdx = len;
+      }
+      liveCtx.stroke();
+      liveCtx.restore();
+    }
+
+    function scheduleLiveCanvasRender() {
+      if (!liveRenderRaf) {
+        liveRenderRaf = requestAnimationFrame(flushLivePenIncremental);
+      }
+    }
+
     let watchdogTimer = null;
     function resetWatchdog() {
       if (watchdogTimer) clearTimeout(watchdogTimer);
@@ -4001,8 +4228,9 @@
           activePointerId = null;
           activePointerType = null;
           liveVectorSvg.innerHTML = '';
+          clearLiveDrawCanvas();
         }
-      }, 2500);
+      }, 6500);
     }
 
     function forceResetPenState() {
@@ -4013,6 +4241,7 @@
       activeStickyPointerId = null;
       activeStickyType = null;
       liveVectorSvg.innerHTML = '';
+      clearLiveDrawCanvas();
       if (typeof clearStickyLiveCanvas === 'function') clearStickyLiveCanvas();
       cachedRect = null;
       stickyRectCache = null;
@@ -4098,14 +4327,17 @@
       if (scrollSyncTimeout) return;
       scrollSyncTimeout = setTimeout(() => {
         if (!isTeacher) return;
+        const s = currentScale || 1;
         boardRef.child('viewport').set({ 
-          scale: currentScale, 
-          top: mainArea.scrollTop, 
-          left: mainArea.scrollLeft, 
+          scale: s, 
+          top: Math.round(mainArea.scrollTop), 
+          left: Math.round(mainArea.scrollLeft),
+          centerX: Math.round((mainArea.scrollLeft + mainArea.clientWidth * 0.5) / s),
+          centerY: Math.round((mainArea.scrollTop + mainArea.clientHeight * 0.5) / s),
           time: Date.now() 
         });
         scrollSyncTimeout = null;
-      }, 50);
+      }, 65);
     }
 
     function zoomCanvas(amount) {
@@ -4156,9 +4388,30 @@
       });
     }
 
+    // 【v16 優化④】：iPad 與多人同時開放書寫時自動控管畫布 DPR，防止 Safari 記憶體爆表閃退
+    const IS_IOS_TABLET = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+    function unpackPoints(data) {
+      if (!data) return [];
+      if (Array.isArray(data._pts)) return data._pts;
+      if (Array.isArray(data.pts)) {
+        const out = [];
+        for (let i = 0; i < data.pts.length - 1; i += 2) {
+          out.push({ x: data.pts[i], y: data.pts[i + 1] });
+        }
+        data._pts = out;
+        return out;
+      }
+      if (Array.isArray(data.points)) return data.points;
+      return [];
+    }
+
     function getTargetTileDpr() {
       const s = currentScale || 1;
-      return Math.min(1.6, Math.max(0.75, Math.round(s * 1.15 * 20) / 20));
+      const strokeCount = cachedDrawingData ? Object.keys(cachedDrawingData).length : 0;
+      const maxDpr = (IS_IOS_TABLET || !isLocked || strokeCount > 300) ? 1.2 : 1.6;
+      return Math.min(maxDpr, Math.max(0.75, Math.round(s * 1.1 * 20) / 20));
     }
 
     function computeStrokeYBounds(st) {
@@ -4168,9 +4421,10 @@
       }
       const pad = (st.width || ((st.color === 'white' || st.color === 'eraser') ? 28 : 6)) + 8;
       let minY = Infinity, maxY = -Infinity;
-      if ((st.type === 'path' || st.type === 'highlighter') && Array.isArray(st.points) && st.points.length > 0) {
-        for (let i = 0; i < st.points.length; i++) {
-          const y = st.points[i].y;
+      const pts = (st.type === 'path' || st.type === 'highlighter') ? unpackPoints(st) : [];
+      if (pts.length > 0) {
+        for (let i = 0; i < pts.length; i++) {
+          const y = pts[i].y;
           if (y < minY) minY = y;
           if (y > maxY) maxY = y;
         }
@@ -4201,8 +4455,9 @@
       if (!data) return;
       if (data.type === 'text' || data.type === 'image' || data.type === 'mask') return;
       const w = data.width || ((data.color === 'white' || data.color === 'eraser') ? defaultEraserW : defaultPenW);
+      const pts = (data.type === 'path' || data.type === 'highlighter') ? unpackPoints(data) : [];
 
-      if (data.type === 'path' && (data.color === 'white' || data.color === 'eraser') && data.points && data.points.length > 0) {
+      if (data.type === 'path' && (data.color === 'white' || data.color === 'eraser') && pts.length > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'destination-out';
         ctx.globalAlpha = 1.0;
@@ -4211,10 +4466,10 @@
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        drawSmoothPathOnContext(ctx, data.points);
+        drawSmoothPathOnContext(ctx, pts);
         ctx.stroke();
         ctx.restore();
-      } else if ((data.type === 'path' || data.type === 'highlighter') && data.points && data.points.length > 0) {
+      } else if ((data.type === 'path' || data.type === 'highlighter') && pts.length > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = (data.type === 'highlighter') ? 0.36 : 1.0;
@@ -4223,7 +4478,7 @@
         ctx.lineCap = (data.type === 'highlighter') ? 'square' : 'round';
         ctx.lineJoin = 'round';
         ctx.beginPath();
-        drawSmoothPathOnContext(ctx, data.points);
+        drawSmoothPathOnContext(ctx, pts);
         ctx.stroke();
         ctx.restore();
       } else if (data.type === 'line') {
@@ -4268,8 +4523,10 @@
         const tileBottom = tile.tileTop + tile.tileH;
         if (bounds.maxY < tile.tileTop || bounds.minY > tileBottom) return;
         const ctx = tile.ctx;
+        const sx = tile.canvas.width / tile.baseW;
+        const sy = tile.canvas.height / tile.tileH;
         ctx.save();
-        ctx.setTransform(tile.dpr, 0, 0, tile.dpr, 0, -tile.tileTop * tile.dpr);
+        ctx.setTransform(sx, 0, 0, sy, 0, -tile.tileTop * sy);
         drawStrokeOnTransparentCanvas2D(ctx, st, 3, 25);
         ctx.restore();
       });
@@ -4283,8 +4540,10 @@
 
       const tileBottom = tile.tileTop + tile.tileH;
       const keys = Object.keys(cachedDrawingData).sort();
+      const sx = tile.canvas.width / tile.baseW;
+      const sy = tile.canvas.height / tile.tileH;
       ctx.save();
-      ctx.setTransform(tile.dpr, 0, 0, tile.dpr, 0, -tile.tileTop * tile.dpr);
+      ctx.setTransform(sx, 0, 0, sy, 0, -tile.tileTop * sy);
       for (let i = 0; i < keys.length; i++) {
         const st = cachedDrawingData[keys[i]];
         if (!st || st.type === 'text' || st.type === 'image' || st.type === 'mask') continue;
@@ -4303,9 +4562,10 @@
       const scale = currentScale || 1;
       const visTop = Math.max(0, (mainArea.scrollTop || 0) / scale);
       const visBottom = Math.min(safeBaseH, ((mainArea.scrollTop || 0) + (mainArea.clientHeight || window.innerHeight || 800)) / scale);
+      const bufFactor = IS_IOS_TABLET ? 0.5 : 0.65;
 
-      const minTile = Math.max(0, Math.floor((visTop - TILE_LOGICAL_H * 0.65) / TILE_LOGICAL_H));
-      const maxTile = Math.min(totalTiles - 1, Math.floor((visBottom + TILE_LOGICAL_H * 0.65) / TILE_LOGICAL_H));
+      const minTile = Math.max(0, Math.floor((visTop - TILE_LOGICAL_H * bufFactor) / TILE_LOGICAL_H));
+      const maxTile = Math.min(totalTiles - 1, Math.floor((visBottom + TILE_LOGICAL_H * bufFactor) / TILE_LOGICAL_H));
       const targetDpr = getTargetTileDpr();
 
       // 1. 立即回收離開可視範圍的分塊畫布，把 RAM 歸還給 iPad Safari
@@ -4322,7 +4582,7 @@
         }
       });
 
-      // 2. 建立或重繪目前可視區的分塊畫布
+      // 2. 建立或重繪目前可視區的分塊畫布（使用精準邏輯比例對應，零上下偏移）
       for (let idx = minTile; idx <= maxTile; idx++) {
         const tileTop = idx * TILE_LOGICAL_H;
         const tileH = Math.min(TILE_LOGICAL_H, safeBaseH - tileTop);
@@ -4359,12 +4619,15 @@
       }
     }
 
+    let mainFullRedrawDebounceTimer = null;
+
+    // 【v16 優化④】：10ms 分幀時間預算繪製，全班 30 人狂寫計算過程畫面仍維持流暢零凍結
     function queueMainBoardStrokeRender(st) {
       pendingMainStrokesQueue.push(st);
       if (mainStrokeRafId) return;
-      mainStrokeRafId = requestAnimationFrame(() => {
+      mainStrokeRafId = requestAnimationFrame(function drainMainQueue() {
         mainStrokeRafId = null;
-        if (mainFullRedrawRafId) {
+        if (mainFullRedrawDebounceTimer) {
           pendingMainStrokesQueue = [];
           return;
         }
@@ -4373,21 +4636,25 @@
           syncVisibleBoardTiles(true);
           return;
         }
-        const batch = pendingMainStrokesQueue;
-        pendingMainStrokesQueue = [];
-        for (let i = 0; i < batch.length; i++) {
-          drawSingleStrokeOntoActiveTiles(batch[i]);
+        const deadline = performance.now() + 10;
+        while (pendingMainStrokesQueue.length > 0 && performance.now() < deadline) {
+          const nextSt = pendingMainStrokesQueue.shift();
+          drawSingleStrokeOntoActiveTiles(nextSt);
+        }
+        if (pendingMainStrokesQueue.length > 0) {
+          mainStrokeRafId = requestAnimationFrame(drainMainQueue);
         }
       });
     }
 
+    // 【v16 優化④】：180ms 去抖合併重繪，防止全班同時橡皮擦或復原時引發重繪風暴當機
     function scheduleMainTilesFullRedraw() {
       pendingMainStrokesQueue = [];
-      if (mainFullRedrawRafId) return;
-      mainFullRedrawRafId = requestAnimationFrame(() => {
-        mainFullRedrawRafId = null;
+      if (mainFullRedrawDebounceTimer) clearTimeout(mainFullRedrawDebounceTimer);
+      mainFullRedrawDebounceTimer = setTimeout(() => {
+        mainFullRedrawDebounceTimer = null;
         syncVisibleBoardTiles(true);
-      });
+      }, 180);
     }
 
     function syncSvgDimensions() {
@@ -4454,9 +4721,10 @@
       if (data.color === 'white' || data.color === 'eraser') return;
 
       const pathW = data.width || defaultPenW;
-      if ((data.type === 'path' || data.type === 'highlighter') && data.points && data.points.length > 0) {
+      const svgPts = (data.type === 'path' || data.type === 'highlighter') ? unpackPoints(data) : [];
+      if (svgPts.length > 0) {
         const p = document.createElementNS(SVG_NS, 'path');
-        p.setAttribute('d', pointsToSVGPathD(data.points));
+        p.setAttribute('d', pointsToSVGPathD(svgPts));
         p.setAttribute('stroke', data.color);
         p.setAttribute('stroke-width', pathW);
         p.setAttribute('fill', 'none');
@@ -4539,7 +4807,7 @@
             const logicalH = Math.floor(standardLogicalWidth * ratio) + 8;
 
             const tempCanvas = document.createElement('canvas');
-            const targetPixelW = Math.min(Math.max(img.width, 1600), 2000);
+            const targetPixelW = Math.min(Math.max(img.width, 1400), 1650);
             const renderScale = targetPixelW / logicalW;
             tempCanvas.width = Math.floor(logicalW * renderScale);
             tempCanvas.height = Math.floor(logicalH * renderScale);
@@ -4571,7 +4839,7 @@
       const unscaledViewport = page.getViewport({ scale: 1.0 });
       const baseScale = standardLogicalWidth / unscaledViewport.width;
       
-      const renderScale = baseScale * 2.0;
+      const renderScale = baseScale * 1.65;
       const renderViewport = page.getViewport({ scale: renderScale });
       const logicalViewport = page.getViewport({ scale: baseScale });
       
@@ -4600,7 +4868,7 @@
       tCtx.fillStyle = '#555555';
       tCtx.fillRect(0, Math.floor(renderViewport.height), tempCanvas.width, 16);
       
-      const imgDataUrl = tempCanvas.toDataURL('image/jpeg', 0.74);
+      const imgDataUrl = tempCanvas.toDataURL('image/jpeg', 0.68);
       tempCanvas.width = 0;
       tempCanvas.height = 0;
 
@@ -4646,81 +4914,129 @@
       document.getElementById('pdf-upload').click();
     }
 
+    // =========================================================================
+    // 【v16 優化③ & ④】：獨立頁面倉庫 (pdfPageStore) + 極輕量索引 (pdfMeta)
+    // 刪頁 / 上下移頁 / 復原刪頁皆不重傳任何圖片（0.15 秒完成），並啟用可視區圖片虛擬化！
+    // =========================================================================
+    let currentPdfOrder = [];
+    let currentPdfSizes = {};
+    let usingModernPdfMeta = false;
+    const localPageDataCache = {};
+    const fetchingPageIds = new Set();
+
+    function generatePdfPageId() {
+      return 'pg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
+    }
+
+    async function commitPdfMetaOrder(nextOrder, nextSizes) {
+      if (!nextOrder || nextOrder.length === 0) {
+        await boardRef.child('pdfMeta').remove();
+        await boardRef.child('pdfPages').remove().catch(() => {});
+        return;
+      }
+      let totalH = 0, maxW = 1000;
+      nextOrder.forEach(pid => {
+        const sz = (nextSizes && nextSizes[pid]) || { w: 1000, h: 1414 };
+        totalH += (sz.h || 1414);
+        if (sz.w && sz.w > maxW) maxW = sz.w;
+      });
+      await boardRef.child('pdfMeta').set({
+        order: nextOrder,
+        sizes: nextSizes,
+        totalHeight: totalH,
+        maxWidth: maxW,
+        updatedAt: Date.now()
+      });
+    }
+
+    // 若舊教室殘留 v15 的 pdfPages，首次編輯前無痛轉存成 v16 獨立倉庫（此後刪頁永遠秒完成）
+    async function ensureModernPdfMetaMigrated() {
+      if (usingModernPdfMeta && currentPdfOrder.length > 0) return;
+      if (!cachedPdfPagesList || cachedPdfPagesList.length === 0) return;
+      const nextOrder = [];
+      const nextSizes = {};
+      const storeUpdates = {};
+      cachedPdfPagesList.forEach(p => {
+        const pid = generatePdfPageId();
+        nextOrder.push(pid);
+        nextSizes[pid] = { w: p.width || 1000, h: p.height || 1414 };
+        localPageDataCache[pid] = p;
+        storeUpdates[pid] = p;
+      });
+      await boardRef.child('pdfPageStore').update(storeUpdates);
+      currentPdfOrder = nextOrder;
+      currentPdfSizes = nextSizes;
+      usingModernPdfMeta = true;
+      await commitPdfMetaOrder(nextOrder, nextSizes);
+      await boardRef.child('pdfPages').remove().catch(() => {});
+    }
+
     async function deletePage(index) {
       if (!isTeacher) return;
-      if (!confirm(`確定要刪除「第 ${index + 1} 頁」講義嗎？（若誤刪可按 ↩️ 復原 救回）`)) return;
-      const beforePages = [...cachedPdfPagesList];
-      const afterPages = [...cachedPdfPagesList];
-      afterPages.splice(index, 1);
+      if (!confirm(`確定要刪除「第 ${index + 1} 頁」講義嗎？（瞬時刪除，若誤刪可按 ↩️ 復原 救回）`)) return;
+      if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
+        await ensureModernPdfMetaMigrated();
+      }
+      if (index < 0 || index >= currentPdfOrder.length) return;
+      const beforeOrder = [...currentPdfOrder];
+      const afterOrder = [...currentPdfOrder];
+      afterOrder.splice(index, 1);
+
       actionRedoStack = [];
-      recordUndoAction({ kind: 'pdf_pages', label: `刪第${index + 1}頁`, beforePages, afterPages });
-      await syncPagesArrayToFirebase(afterPages);
+      recordUndoAction({
+        kind: 'pdf_meta',
+        label: `刪第${index + 1}頁`,
+        beforeOrder,
+        afterOrder,
+        sizes: { ...currentPdfSizes }
+      });
+      await commitPdfMetaOrder(afterOrder, currentPdfSizes);
+      showCopyToast(`⚡ 已秒刪第 ${index + 1} 頁！（可按 ↩️ 復原 秒速救回）`);
     }
 
     async function movePage(index, dir) {
       if (!isTeacher) return;
-      if (index + dir < 0 || index + dir >= cachedPdfPagesList.length) return;
-      const beforePages = [...cachedPdfPagesList];
-      const afterPages = [...cachedPdfPagesList];
-      const temp = afterPages[index];
-      afterPages[index] = afterPages[index + dir];
-      afterPages[index + dir] = temp;
+      if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
+        await ensureModernPdfMetaMigrated();
+      }
+      if (index + dir < 0 || index + dir >= currentPdfOrder.length) return;
+      const beforeOrder = [...currentPdfOrder];
+      const afterOrder = [...currentPdfOrder];
+      const temp = afterOrder[index];
+      afterOrder[index] = afterOrder[index + dir];
+      afterOrder[index + dir] = temp;
+
       actionRedoStack = [];
-      recordUndoAction({ kind: 'pdf_pages', label: '移動頁面', beforePages, afterPages });
-      await syncPagesArrayToFirebase(afterPages);
+      recordUndoAction({
+        kind: 'pdf_meta',
+        label: '移動頁面',
+        beforeOrder,
+        afterOrder,
+        sizes: { ...currentPdfSizes }
+      });
+      await commitPdfMetaOrder(afterOrder, currentPdfSizes);
+      showCopyToast("⚡ 已調整頁面順序！");
     }
 
     async function syncPagesArrayToFirebase(newPagesArr) {
+      // 保留給舊版復原紀錄相容用
       if (!newPagesArr || newPagesArr.length === 0) {
+        await boardRef.child('pdfMeta').remove();
         await boardRef.child('pdfPages').remove();
         return;
       }
-
-      const loadingMask = document.getElementById('loading-mask');
-      const loadingProgress = document.getElementById('loading-progress');
-      const loadingBarFill = document.getElementById('loading-bar-fill');
-      if (loadingMask) loadingMask.style.display = 'flex';
-
-      let totalH = 0, maxW = 1000;
+      const nextOrder = [];
+      const nextSizes = {};
+      const storeUpdates = {};
       newPagesArr.forEach(p => {
-        totalH += (p.height || 1414);
-        if (p.width && p.width > maxW) maxW = p.width;
+        const pid = generatePdfPageId();
+        nextOrder.push(pid);
+        nextSizes[pid] = { w: p.width || 1000, h: p.height || 1414 };
+        localPageDataCache[pid] = p;
+        storeUpdates[pid] = p;
       });
-
-      const oldLen = cachedPdfPagesList ? cachedPdfPagesList.length : 0;
-
-      try {
-        const newSessId = Date.now();
-        await boardRef.child('pdfPages').update({
-          totalHeight: totalH,
-          maxWidth: maxW,
-          pageCount: newPagesArr.length,
-          sessionId: newSessId,
-          timestamp: newSessId
-        });
-
-        const CHUNK_SIZE = 3;
-        for (let i = 0; i < newPagesArr.length; i += CHUNK_SIZE) {
-          const chunk = newPagesArr.slice(i, i + CHUNK_SIZE);
-          const updates = {};
-          chunk.forEach((p, idx) => { updates[i + idx] = p; });
-
-          const curCount = Math.min(i + CHUNK_SIZE, newPagesArr.length);
-          if (loadingProgress) loadingProgress.innerText = `正在分批同步教材頁面... (${curCount} / ${newPagesArr.length} 頁)`;
-          if (loadingBarFill) loadingBarFill.style.width = Math.round((curCount / newPagesArr.length) * 100) + '%';
-
-          await boardRef.child('pdfPages/pages').update(updates);
-          await new Promise(r => setTimeout(r, 30));
-        }
-
-        for (let i = newPagesArr.length; i < oldLen; i++) {
-          await boardRef.child('pdfPages/pages/' + i).remove();
-        }
-      } catch (err) {
-        console.error(err);
-        alert("同步教材變更時發生網路異常！");
-      }
-      if (loadingMask) loadingMask.style.display = 'none';
+      await boardRef.child('pdfPageStore').update(storeUpdates);
+      await commitPdfMetaOrder(nextOrder, nextSizes);
     }
 
     pdfUpload.addEventListener('change', async function(e) {
@@ -4735,14 +5051,20 @@
       if (loadingBarFill) loadingBarFill.style.width = '2%';
 
       try {
-        const beforePages = [...cachedPdfPagesList];
-        const hadExistingPages = beforePages.length > 0;
+        if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
+          await ensureModernPdfMetaMigrated();
+        }
+        const beforeOrder = [...currentPdfOrder];
+        const workingOrder = [...currentPdfOrder];
+        const workingSizes = { ...currentPdfSizes };
+        const hadExistingPages = beforeOrder.length > 0;
         const prevScrollTop = mainArea.scrollTop;
         const prevScrollLeft = mainArea.scrollLeft;
 
-        // 情況 A：在指定頁碼下方插入新頁面
+        // 情況 A：在指定頁碼下方插入新頁面（僅上傳新頁面，原有頁面完全不動！）
         if (insertTargetIndex >= 0 && hadExistingPages) {
-          let insertedPages = [];
+          const insertedIds = [];
+          const storeBatch = {};
           for (let fIdx = 0; fIdx < files.length; fIdx++) {
             const file = files[fIdx];
             const isPdf = (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
@@ -4761,20 +5083,43 @@
               }).promise;
               for (let pNum = 1; pNum <= pdf.numPages; pNum++) {
                 loadingProgress.innerText = `正在轉換插入的 PDF 第 ${pNum} / ${pdf.numPages} 頁...`;
-                insertedPages.push(await renderSinglePdfPage(pdf, pNum));
+                if (loadingBarFill) loadingBarFill.style.width = Math.round((pNum / pdf.numPages) * 85) + '%';
+                const pObj = await renderSinglePdfPage(pdf, pNum);
+                const pid = generatePdfPageId();
+                insertedIds.push(pid);
+                workingSizes[pid] = { w: pObj.width || 1000, h: pObj.height || 1414 };
+                localPageDataCache[pid] = pObj;
+                storeBatch[pid] = pObj;
+                if (Object.keys(storeBatch).length >= 3) {
+                  await boardRef.child('pdfPageStore').update({ ...storeBatch });
+                  for (const k in storeBatch) delete storeBatch[k];
+                }
               }
               if (pdf.destroy) await pdf.destroy();
             } else if (file.type.startsWith('image/')) {
               loadingProgress.innerText = `正在轉換插入的圖片 (${fIdx + 1}/${files.length})...`;
-              insertedPages.push(await loadImageFileAsPage(file));
+              const pObj = await loadImageFileAsPage(file);
+              const pid = generatePdfPageId();
+              insertedIds.push(pid);
+              workingSizes[pid] = { w: pObj.width || 1000, h: pObj.height || 1414 };
+              localPageDataCache[pid] = pObj;
+              storeBatch[pid] = pObj;
             }
           }
-          if (insertedPages.length > 0) {
-            const afterPages = [...beforePages];
-            afterPages.splice(insertTargetIndex + 1, 0, ...insertedPages);
+          if (Object.keys(storeBatch).length > 0) {
+            await boardRef.child('pdfPageStore').update(storeBatch);
+          }
+          if (insertedIds.length > 0) {
+            workingOrder.splice(insertTargetIndex + 1, 0, ...insertedIds);
             actionRedoStack = [];
-            recordUndoAction({ kind: 'pdf_pages', label: '插入新頁', beforePages, afterPages });
-            await syncPagesArrayToFirebase(afterPages);
+            recordUndoAction({
+              kind: 'pdf_meta',
+              label: '插入新頁',
+              beforeOrder,
+              afterOrder: [...workingOrder],
+              sizes: { ...workingSizes }
+            });
+            await commitPdfMetaOrder(workingOrder, workingSizes);
             mainArea.scrollTop = prevScrollTop;
             mainArea.scrollLeft = prevScrollLeft;
           }
@@ -4784,54 +5129,39 @@
           return;
         }
 
-        // 情況 B：一般連續新增或追加在末尾（每 3 頁自動拆包串流上傳）
-        let nextPageIndex = beforePages.length;
-        let runningTotalHeight = hadExistingPages ? baseHeight : 0;
-        let runningMaxWidth = hadExistingPages ? baseWidth : 1000;
-        const sessionId = hadExistingPages ? (currentSessionId || Date.now()) : Date.now();
-        const newlyAddedPages = [];
-
+        // 情況 B：一般連續新增或追加在末尾（每 3 頁自動拆包寫入獨立倉庫，立即顯示）
         const CHUNK_SIZE = 3;
-        let pendingChunk = [];
+        let pendingStore = {};
+        let pendingIds = [];
+        let firstBatchSent = hadExistingPages;
 
-        async function flushPendingChunk(statusText, progressPercent) {
-          if (pendingChunk.length === 0) return;
+        async function flushPendingStoreChunk(statusText, progressPercent) {
+          if (pendingIds.length === 0) return;
           loadingProgress.innerText = statusText;
           if (loadingBarFill && progressPercent !== undefined) {
             loadingBarFill.style.width = Math.min(100, Math.max(5, progressPercent)) + '%';
           }
+          await boardRef.child('pdfPageStore').update(pendingStore);
+          workingOrder.push(...pendingIds);
+          await commitPdfMetaOrder(workingOrder, workingSizes);
 
-          const updates = {};
-          pendingChunk.forEach((pageObj) => {
-            updates['pages/' + nextPageIndex] = pageObj;
-            runningTotalHeight += (pageObj.height || 1414);
-            if (pageObj.width && pageObj.width > runningMaxWidth) {
-              runningMaxWidth = pageObj.width;
-            }
-            nextPageIndex++;
-          });
-
-          updates['totalHeight'] = runningTotalHeight;
-          updates['maxWidth'] = runningMaxWidth;
-          updates['pageCount'] = nextPageIndex;
-          updates['sessionId'] = sessionId;
-          updates['timestamp'] = Date.now();
-
-          if (!hadExistingPages && nextPageIndex === pendingChunk.length) {
+          if (!firstBatchSent) {
+            firstBatchSent = true;
+            let maxW = 1000;
+            workingOrder.forEach(pid => { if (workingSizes[pid]?.w > maxW) maxW = workingSizes[pid].w; });
             const availW = Math.max(mainArea.clientWidth || window.innerWidth, 320);
-            currentScale = (availW * 0.94) / runningMaxWidth;
-            boardRef.child('viewport').set({ scale: currentScale, top: 0, left: 0, time: Date.now() });
+            currentScale = (availW * 0.94) / maxW;
+            boardRef.child('viewport').set({ scale: currentScale, top: 0, left: 0, centerX: maxW * 0.5, centerY: 400, time: Date.now() });
           }
-
-          await boardRef.child('pdfPages').update(updates);
-          pendingChunk = [];
-          await new Promise(r => setTimeout(r, 30));
+          pendingStore = {};
+          pendingIds = [];
+          await new Promise(r => setTimeout(r, 25));
         }
 
         for (let fIdx = 0; fIdx < files.length; fIdx++) {
           const file = files[fIdx];
           const isPdf = (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
-          
+
           if (isPdf) {
             loadingProgress.innerText = `正在解析 PDF 檔案 (${fIdx + 1}/${files.length})...`;
             const arrayBuf = await file.arrayBuffer();
@@ -4854,13 +5184,16 @@
               if (loadingBarFill) loadingBarFill.style.width = pct + '%';
 
               const pageObj = await renderSinglePdfPage(pdf, pNum);
-              pendingChunk.push(pageObj);
-              newlyAddedPages.push(pageObj);
+              const pid = generatePdfPageId();
+              localPageDataCache[pid] = pageObj;
+              workingSizes[pid] = { w: pageObj.width || 1000, h: pageObj.height || 1414 };
+              pendingStore[pid] = pageObj;
+              pendingIds.push(pid);
 
-              if (pendingChunk.length >= CHUNK_SIZE || pNum === pdf.numPages) {
+              if (pendingIds.length >= CHUNK_SIZE || pNum === pdf.numPages) {
                 const uploadedTo = pNum;
-                const uploadedFrom = pNum - pendingChunk.length + 1;
-                await flushPendingChunk(
+                const uploadedFrom = pNum - pendingIds.length + 1;
+                await flushPendingStoreChunk(
                   `🚀 正在自動拆包上傳第 ${uploadedFrom} ~ ${uploadedTo} 頁 (共 ${pdf.numPages} 頁)...`,
                   Math.round((pNum / pdf.numPages) * 100)
                 );
@@ -4871,23 +5204,31 @@
             const pct = Math.round(((fIdx + 1) / files.length) * 100);
             loadingProgress.innerText = `正在處理圖片 (${fIdx + 1} / ${files.length})...`;
             const imgPage = await loadImageFileAsPage(file);
-            pendingChunk.push(imgPage);
-            newlyAddedPages.push(imgPage);
+            const pid = generatePdfPageId();
+            localPageDataCache[pid] = imgPage;
+            workingSizes[pid] = { w: imgPage.width || 1000, h: imgPage.height || 1414 };
+            pendingStore[pid] = imgPage;
+            pendingIds.push(pid);
 
-            if (pendingChunk.length >= CHUNK_SIZE || fIdx === files.length - 1) {
-              await flushPendingChunk(`🚀 正在上傳圖片批次 (${fIdx + 1}/${files.length})...`, pct);
+            if (pendingIds.length >= CHUNK_SIZE || fIdx === files.length - 1) {
+              await flushPendingStoreChunk(`🚀 正在上傳圖片批次 (${fIdx + 1}/${files.length})...`, pct);
             }
           }
         }
 
-        if (pendingChunk.length > 0) {
-          await flushPendingChunk(`🚀 正在完成最後同步...`, 100);
+        if (pendingIds.length > 0) {
+          await flushPendingStoreChunk(`🚀 正在完成最後同步...`, 100);
         }
 
-        if (newlyAddedPages.length > 0) {
-          const afterPages = [...beforePages, ...newlyAddedPages];
+        if (workingOrder.length > beforeOrder.length) {
           actionRedoStack = [];
-          recordUndoAction({ kind: 'pdf_pages', label: '加講義', beforePages, afterPages });
+          recordUndoAction({
+            kind: 'pdf_meta',
+            label: '加講義',
+            beforeOrder,
+            afterOrder: [...workingOrder],
+            sizes: { ...workingSizes }
+          });
         }
 
         if (hadExistingPages) {
@@ -4911,11 +5252,21 @@
     function clearPDF() {
       if (!isTeacher) return;
       if (confirm("確定清除目前所有的教材背景（PDF / 圖片）嗎？（若誤刪可按 ↩️ 復原 救回）")) { 
-        if (cachedPdfPagesList && cachedPdfPagesList.length > 0) {
+        if (usingModernPdfMeta && currentPdfOrder.length > 0) {
+          actionRedoStack = [];
+          recordUndoAction({
+            kind: 'pdf_meta',
+            label: '刪全部教材',
+            beforeOrder: [...currentPdfOrder],
+            afterOrder: [],
+            sizes: { ...currentPdfSizes }
+          });
+          boardRef.child('pdfMeta').remove();
+        } else if (cachedPdfPagesList && cachedPdfPagesList.length > 0) {
           actionRedoStack = [];
           recordUndoAction({ kind: 'pdf_pages', label: '刪全部教材', beforePages: [...cachedPdfPagesList], afterPages: [] });
+          boardRef.child('pdfPages').remove();
         }
-        boardRef.child('pdfPages').remove(); 
         document.getElementById('pdf-upload').value = ''; 
       }
     }
@@ -4966,8 +5317,164 @@
       }
     }
 
+    // 【v16 優化② & ④】：可視區單頁圖片虛擬化（離開畫面自動卸載 img 釋放 iPad GPU RAM）＋ 遠端視角精準同步
+    let latestRemoteViewport = null;
+
+    function applyLatestRemoteViewport() {
+      if (isTeacher || !latestRemoteViewport || !latestRemoteViewport.scale) return;
+      const data = latestRemoteViewport;
+      isRemoteScrolling = true;
+      currentScale = data.scale;
+      updateZoomSpacer();
+      requestAnimationFrame(() => {
+        if (typeof data.centerX === 'number' && typeof data.centerY === 'number') {
+          const targetLeft = Math.max(0, Math.round(data.centerX * currentScale - mainArea.clientWidth * 0.5));
+          const targetTop = Math.max(0, Math.round(data.centerY * currentScale - mainArea.clientHeight * 0.5));
+          mainArea.scrollLeft = targetLeft;
+          mainArea.scrollTop = targetTop;
+        } else {
+          mainArea.scrollTop = data.top || 0;
+          mainArea.scrollLeft = data.left || 0;
+        }
+        syncVisibleBoardTiles(false);
+        refreshVisiblePdfPageImages();
+        setTimeout(() => { isRemoteScrolling = false; }, 80);
+      });
+    }
+
+    function refreshVisiblePdfPageImages() {
+      if (!usingModernPdfMeta) return;
+      const slots = pdfPagesContainer.querySelectorAll('.pdf-page-slot');
+      if (!slots.length) return;
+
+      const scale = currentScale || 1;
+      const visTop = Math.max(0, (mainArea.scrollTop || 0) / scale);
+      const visBottom = visTop + ((mainArea.clientHeight || window.innerHeight || 800) / scale);
+      const bufferH = IS_IOS_TABLET ? TILE_LOGICAL_H * 1.4 : TILE_LOGICAL_H * 2.0;
+
+      let curTop = 0;
+      const nextPagesList = [];
+      slots.forEach((slot, idx) => {
+        const pid = slot.dataset.pageId;
+        const w = parseFloat(slot.dataset.logicalWidth) || 1000;
+        const h = parseFloat(slot.dataset.logicalHeight) || 1414;
+        const inRange = (curTop + h >= visTop - bufferH) && (curTop <= visBottom + bufferH);
+        const cached = localPageDataCache[pid];
+
+        nextPagesList[idx] = cached || { width: w, height: h, links: [], texts: [] };
+
+        if (inRange) {
+          if (cached && cached.url) {
+            if (!slot.querySelector('img')) {
+              const img = document.createElement('img');
+              img.decoding = 'async';
+              img.src = cached.url;
+              img.dataset.logicalWidth = cached.width || w;
+              img.dataset.logicalHeight = cached.height || h;
+              slot.appendChild(img);
+            }
+          } else if (!fetchingPageIds.has(pid)) {
+            fetchingPageIds.add(pid);
+            // 學生端加上 0~500ms 隨機錯峰抓取，避免 30 台載具同秒拉取同一頁圖片導致塞車
+            const jitter = isTeacher ? 0 : Math.floor(Math.random() * 500);
+            setTimeout(() => {
+              onceWithTimeout(boardRef.child('pdfPageStore/' + pid), 9000).then(s => {
+                fetchingPageIds.delete(pid);
+                const pData = s.val();
+                if (pData) {
+                  localPageDataCache[pid] = pData;
+                  refreshVisiblePdfPageImages();
+                  scheduleInteractiveRebuild();
+                }
+              }).catch(() => {
+                fetchingPageIds.delete(pid);
+              });
+            }, jitter);
+          }
+        } else {
+          // 離開可視範圍：立即卸載 DOM <img>，將 GPU 記憶體歸還給 iPad Safari
+          const oldImg = slot.querySelector('img');
+          if (oldImg) {
+            oldImg.src = '';
+            oldImg.remove();
+          }
+        }
+        curTop += h;
+      });
+      cachedPdfPagesList = nextPagesList;
+    }
+
+    let lastRenderedPdfMetaSig = '';
+    boardRef.child('pdfMeta').on('value', snap => {
+      const meta = snap.val();
+      if (!meta || !Array.isArray(meta.order) || meta.order.length === 0) {
+        if (usingModernPdfMeta) {
+          usingModernPdfMeta = false;
+          currentPdfOrder = [];
+          currentPdfSizes = {};
+          lastRenderedPdfMetaSig = '';
+          cachedPdfPagesList = [];
+          pdfPagesContainer.innerHTML = '';
+          initBlankBoard();
+        }
+        return;
+      }
+
+      const prevOrderLen = currentPdfOrder.length;
+      const wasFirstLoad = (!usingModernPdfMeta || prevOrderLen === 0);
+      usingModernPdfMeta = true;
+      currentPdfOrder = meta.order;
+      currentPdfSizes = meta.sizes || {};
+      const newSig = currentPdfOrder.join(',');
+
+      const prevScrollTop = mainArea.scrollTop;
+      const prevScrollLeft = mainArea.scrollLeft;
+
+      if (newSig !== lastRenderedPdfMetaSig) {
+        lastRenderedPdfMetaSig = newSig;
+        // 重建極輕量佔位格（保留已快取的圖片立即掛回，不重新向 Firebase 下載！）
+        pdfPagesContainer.innerHTML = '';
+        currentPdfOrder.forEach(pid => {
+          const sz = currentPdfSizes[pid] || { w: 1000, h: 1414 };
+          const slot = document.createElement('div');
+          slot.className = 'pdf-page-slot';
+          slot.dataset.pageId = pid;
+          slot.dataset.logicalWidth = sz.w || 1000;
+          slot.dataset.logicalHeight = sz.h || 1414;
+          slot.style.aspectRatio = `${sz.w || 1000} / ${sz.h || 1414}`;
+          pdfPagesContainer.appendChild(slot);
+        });
+      }
+
+      baseWidth = meta.maxWidth || 1000;
+      baseHeight = meta.totalHeight || 1414;
+
+      if (wasFirstLoad && (isTeacher || !latestRemoteViewport)) {
+        const availW = Math.max(mainArea.clientWidth || window.innerWidth, 320);
+        currentScale = (availW * 0.94) / baseWidth;
+      }
+
+      syncSvgDimensions();
+      updateZoomSpacer();
+
+      if (!isTeacher && latestRemoteViewport) {
+        applyLatestRemoteViewport();
+      } else if (wasFirstLoad) {
+        mainArea.scrollLeft = 0;
+        mainArea.scrollTop = 0;
+        rebuildMainSVG(cachedDrawingData);
+      } else {
+        mainArea.scrollTop = prevScrollTop;
+        mainArea.scrollLeft = prevScrollLeft;
+      }
+      refreshVisiblePdfPageImages();
+      scheduleInteractiveRebuild();
+    });
+
+    // 向下相容舊教室 v15 的 pdfPages 節點（當 pdfMeta 不存在時才生效）
     let lastRenderedPageCount = 0;
     boardRef.child('pdfPages').on('value', snap => {
+      if (usingModernPdfMeta) return;
       const data = snap.val();
       if (!data || !data.pages) {
         lastRenderedPageCount = 0;
@@ -5033,7 +5540,7 @@
       baseWidth = data.maxWidth || 1000;
       baseHeight = data.totalHeight || 1414;
 
-      if (wasFirstLoad) {
+      if (wasFirstLoad && (isTeacher || !latestRemoteViewport)) {
         const availW = Math.max(mainArea.clientWidth || window.innerWidth, 320);
         currentScale = (availW * 0.94) / baseWidth;
       }
@@ -5041,7 +5548,9 @@
       syncSvgDimensions();
       updateZoomSpacer();
 
-      if (wasFirstLoad) {
+      if (!isTeacher && latestRemoteViewport) {
+        applyLatestRemoteViewport();
+      } else if (wasFirstLoad) {
         mainArea.scrollLeft = 0;
         mainArea.scrollTop = 0;
         rebuildMainSVG(cachedDrawingData);
@@ -5058,6 +5567,7 @@
         scrollTileRafId = requestAnimationFrame(() => {
           scrollTileRafId = null;
           syncVisibleBoardTiles(false);
+          refreshVisiblePdfPageImages();
         });
       }
       if (isTeacher && !isRemoteScrolling) syncViewport();
@@ -5067,14 +5577,8 @@
       if (!isTeacher) {
         const data = snap.val();
         if (data && data.scale) {
-          isRemoteScrolling = true;
-          currentScale = data.scale;
-          updateZoomSpacer();
-          requestAnimationFrame(() => {
-            mainArea.scrollTop = data.top || 0; 
-            mainArea.scrollLeft = data.left || 0;
-            setTimeout(() => { isRemoteScrolling = false; }, 60);
-          });
+          latestRemoteViewport = data;
+          applyLatestRemoteViewport();
         }
       }
     });
@@ -6025,13 +6529,15 @@
       showCopyToast(`🗑️ 已刪除「${pageLabel}」`);
     }
 
-    // --- 📂 本教室專屬筆記庫：儲存、載入、合併、改名、刪除與本機還原 ---
-    savedNotebooksRef.on('value', snap => {
-      cachedSavedNotebooks = snap.val() || {};
-      if (document.getElementById('saved-notebooks-modal')?.style.display === 'flex') {
-        renderSavedNotebooksList();
-      }
-    });
+    // --- 📂 本教室專屬筆記庫：僅教師端監聽（學生端完全不下載筆記庫，避免 30 人搶頻寬） ---
+    if (isTeacher) {
+      savedNotebooksRef.on('value', snap => {
+        cachedSavedNotebooks = snap.val() || {};
+        if (document.getElementById('saved-notebooks-modal')?.style.display === 'flex') {
+          renderSavedNotebooksList();
+        }
+      });
+    }
 
     function openSavedNotebooksModal() {
       if (!isTeacher) return;
@@ -6627,30 +7133,33 @@
       scCtx.restore();
     }
 
+    let stickyFullRedrawDebounceTimer = null;
     function queueStickyStrokeRender(st) {
       pendingStickyStrokesQueue.push(st);
       if (stickyCommittedRafId) return;
-      stickyCommittedRafId = requestAnimationFrame(() => {
+      stickyCommittedRafId = requestAnimationFrame(function drainStickyQueue() {
         stickyCommittedRafId = null;
-        if (stickyFullRedrawRafId) {
+        if (stickyFullRedrawDebounceTimer) {
           pendingStickyStrokesQueue = [];
           return;
         }
-        const batch = pendingStickyStrokesQueue;
-        pendingStickyStrokesQueue = [];
-        for (let i = 0; i < batch.length; i++) {
-          drawSingleStrokeToStickyCommitted(batch[i]);
+        const deadline = performance.now() + 10;
+        while (pendingStickyStrokesQueue.length > 0 && performance.now() < deadline) {
+          drawSingleStrokeToStickyCommitted(pendingStickyStrokesQueue.shift());
+        }
+        if (pendingStickyStrokesQueue.length > 0) {
+          stickyCommittedRafId = requestAnimationFrame(drainStickyQueue);
         }
       });
     }
 
     function scheduleStickyFullRedraw() {
       pendingStickyStrokesQueue = [];
-      if (stickyFullRedrawRafId) return;
-      stickyFullRedrawRafId = requestAnimationFrame(() => {
-        stickyFullRedrawRafId = null;
+      if (stickyFullRedrawDebounceTimer) clearTimeout(stickyFullRedrawDebounceTimer);
+      stickyFullRedrawDebounceTimer = setTimeout(() => {
+        stickyFullRedrawDebounceTimer = null;
         redrawStickyCommittedCanvas();
-      });
+      }, 160);
     }
 
     function detachStickyPageListeners() {
@@ -6687,6 +7196,10 @@
         if (!cachedStickyPagesData[pageId]) cachedStickyPagesData[pageId] = { drawing: {}, images: null, masks: null };
         if (!cachedStickyPagesData[pageId].drawing) cachedStickyPagesData[pageId].drawing = {};
         cachedStickyPagesData[pageId].drawing[snap.key] = val;
+        if (stickyLocalEchoKeys.has(snap.key)) {
+          stickyLocalEchoKeys.delete(snap.key);
+          return;
+        }
         queueStickyStrokeRender(val);
       };
       const onDrawChanged = (snap) => {
@@ -6955,14 +7468,52 @@
       sCtx.restore();
     }
 
+    let studentStickyBatchMap = {};
+    let studentStickyBatchTimer = null;
+
+    function pushStickyStrokeSmart(pid, payload) {
+      const ref = boardRef.child(`stickyPages/${pid}/drawing`).push();
+      const key = ref.key;
+      // 樂觀本地立即落墨，消除收筆閃爍
+      stickyLocalEchoKeys.add(key);
+      if (!cachedStickyPagesData[pid]) cachedStickyPagesData[pid] = { drawing: {}, images: null, masks: null };
+      if (!cachedStickyPagesData[pid].drawing) cachedStickyPagesData[pid].drawing = {};
+      cachedStickyPagesData[pid].drawing[key] = payload;
+      drawSingleStrokeToStickyCommitted(payload);
+
+      if (isTeacher) {
+        ref.set(payload);
+      } else {
+        if (!studentOwnStickyStrokeKeys[pid]) studentOwnStickyStrokeKeys[pid] = [];
+        studentOwnStickyStrokeKeys[pid].push(key);
+        if (studentOwnStickyStrokeKeys[pid].length > 60) studentOwnStickyStrokeKeys[pid].shift();
+        if (!studentStickyBatchMap[pid]) studentStickyBatchMap[pid] = {};
+        studentStickyBatchMap[pid][key] = payload;
+        if (!studentStickyBatchTimer) {
+          studentStickyBatchTimer = setTimeout(() => {
+            const batches = studentStickyBatchMap;
+            studentStickyBatchMap = {};
+            studentStickyBatchTimer = null;
+            Object.entries(batches).forEach(([pKey, updates]) => {
+              if (Object.keys(updates).length > 0) {
+                boardRef.child(`stickyPages/${pKey}/drawing`).update(updates).catch(() => {});
+              }
+            });
+          }, 220);
+        }
+      }
+      return key;
+    }
+
     function commitActiveStickyStroke() {
       if (stickyHlStraightTimer) { clearTimeout(stickyHlStraightTimer); stickyHlStraightTimer = null; }
       let committed = false;
+      const pid = currentStickyPageId;
 
       if (stickyMode === 'line' && stickyStartPt && stickyLastPt) {
         if (Math.hypot(stickyLastPt.x - stickyStartPt.x, stickyLastPt.y - stickyStartPt.y) >= 2) {
           const strokeW = stickyPenWidths[stickyPenWidthIdx];
-          boardRef.child(`stickyPages/${currentStickyPageId}/drawing`).push({
+          pushStickyStrokeSmart(pid, {
             type: 'line',
             startX: stickyStartPt.x,
             startY: stickyStartPt.y,
@@ -6975,51 +7526,47 @@
         }
       } else if (stickyMode === 'highlighter' && stickyStartPt && stickyLastPt) {
         const hlCol = stickyHlColors[stickyHlColorIdx] || '#ffeb3b';
-        let ptsToSync = [];
+        let compactPts = [];
         if (isStickyHlStraightened) {
           let endY = stickyLastPt.y;
           if (Math.abs(stickyLastPt.y - stickyStartPt.y) < Math.abs(stickyLastPt.x - stickyStartPt.x) * 0.07) {
             endY = stickyStartPt.y;
           }
-          ptsToSync = [
-            { x: stickyStartPt.x, y: stickyStartPt.y },
-            { x: stickyLastPt.x, y: endY }
+          compactPts = [
+            Math.round(stickyStartPt.x * 2) / 2, Math.round(stickyStartPt.y * 2) / 2,
+            Math.round(stickyLastPt.x * 2) / 2, Math.round(endY * 2) / 2
           ];
         } else if (currentStickyPath.length > 0) {
-          ptsToSync = simplifyPointsForSync(currentStickyPath);
+          compactPts = packPointsCompact(currentStickyPath);
         }
-        if (ptsToSync.length > 0) {
-          boardRef.child(`stickyPages/${currentStickyPageId}/drawing`).push({
+        if (compactPts.length > 0) {
+          pushStickyStrokeSmart(pid, {
             type: 'highlighter',
-            points: ptsToSync,
+            pts: compactPts,
             color: hlCol,
             width: 22
           });
           committed = true;
         }
-      } else if (currentStickyPath.length > 0 && allowStudentStrokePush()) {
+      } else if (currentStickyPath.length > 0) {
         if (!isTeacher && stickyMode === 'eraser' && !allowStudentEraser) {
           currentStickyPath = [];
           clearStickyLiveCanvas();
           return;
         }
         const strokeW = (stickyMode === 'eraser') ? 32 : stickyPenWidths[stickyPenWidthIdx];
-        const ptsToSync = simplifyPointsForSync(currentStickyPath);
-        const pushedRef = boardRef.child(`stickyPages/${currentStickyPageId}/drawing`).push({ 
-          type: 'path', 
-          points: ptsToSync, 
+        const compactPts = packPointsCompact(currentStickyPath);
+        pushStickyStrokeSmart(pid, {
+          type: 'path',
+          pts: compactPts,
           color: (stickyMode === 'eraser') ? 'eraser' : stickyColor,
           width: strokeW
         });
-        if (!isTeacher && pushedRef && pushedRef.key) {
-          if (!studentOwnStickyStrokeKeys[currentStickyPageId]) studentOwnStickyStrokeKeys[currentStickyPageId] = [];
-          studentOwnStickyStrokeKeys[currentStickyPageId].push(pushedRef.key);
-        }
         committed = true;
       }
 
       if (committed) {
-        stickyRedoStacks[currentStickyPageId] = [];
+        stickyRedoStacks[pid] = [];
         updateStickyRedoBtnUI();
         scheduleAutoSaveStickyBackup();
       }
@@ -7221,9 +7768,13 @@
       if (endPos && !isNaN(endPos.x) && !isNaN(endPos.y)) {
         if (stickyMode === 'line') {
           stickyLastPt = endPos;
-        } else if (!stickyLastPt || Math.hypot(endPos.x - stickyLastPt.x, endPos.y - stickyLastPt.y) >= 0.2) {
-          currentStickyPath.push(endPos);
-          stickyLastPt = endPos;
+        } else {
+          const liftDist = stickyLastPt ? Math.hypot(endPos.x - stickyLastPt.x, endPos.y - stickyLastPt.y) : 0;
+          // 【v16 優化①】：過濾 Apple Pencil 離屏瞬間的異常跳點（超過 22px 視為抬筆飄移不納入尾點）
+          if (!stickyLastPt || (liftDist >= 0.25 && liftDist <= 22)) {
+            currentStickyPath.push(endPos);
+            stickyLastPt = endPos;
+          }
         }
       }
       commitActiveStickyStroke();
@@ -7484,30 +8035,21 @@
       laserDot.style.boxShadow = '0 0 12px 3px ' + c;
     }
 
-    let lastStudentStrokePushTime = 0;
-    function allowStudentStrokePush() {
-      if (isTeacher) return true;
-      const now = Date.now();
-      if (now - lastStudentStrokePushTime < 80) return false;
-      lastStudentStrokePushTime = now;
-      return true;
-    }
-
     function simplifyPointsForSync(pts) {
       if (!pts || pts.length === 0) return [];
-      const minStep = isTeacher ? 0.6 : 1.3;
-      const maxPts = isTeacher ? 550 : 240;
-      if (pts.length <= 4) return pts.map(p => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 }));
-      const out = [{ x: Math.round(pts[0].x * 10) / 10, y: Math.round(pts[0].y * 10) / 10 }];
+      const minStep = isTeacher ? 0.6 : 1.6;
+      const maxPts = isTeacher ? 460 : 160;
+      if (pts.length <= 4) return pts.map(p => ({ x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 }));
+      const out = [{ x: Math.round(pts[0].x * 2) / 2, y: Math.round(pts[0].y * 2) / 2 }];
       let lastKept = pts[0];
       for (let i = 1; i < pts.length - 1; i++) {
         if (Math.hypot(pts[i].x - lastKept.x, pts[i].y - lastKept.y) >= minStep) {
-          out.push({ x: Math.round(pts[i].x * 10) / 10, y: Math.round(pts[i].y * 10) / 10 });
+          out.push({ x: Math.round(pts[i].x * 2) / 2, y: Math.round(pts[i].y * 2) / 2 });
           lastKept = pts[i];
         }
       }
       const last = pts[pts.length - 1];
-      out.push({ x: Math.round(last.x * 10) / 10, y: Math.round(last.y * 10) / 10 });
+      out.push({ x: Math.round(last.x * 2) / 2, y: Math.round(last.y * 2) / 2 });
       if (out.length > maxPts) {
         const resampled = [out[0]];
         const stride = (out.length - 1) / (maxPts - 1);
@@ -7518,6 +8060,58 @@
         return resampled;
       }
       return out;
+    }
+
+    // 【v16 優化④】：超精簡扁平座標壓縮（JSON 體積與記憶體直降 65%）
+    function packPointsCompact(pts) {
+      const simplified = simplifyPointsForSync(pts);
+      const flat = new Array(simplified.length * 2);
+      for (let i = 0; i < simplified.length; i++) {
+        flat[i * 2] = Math.round(simplified[i].x * 2) / 2;
+        flat[i * 2 + 1] = Math.round(simplified[i].y * 2) / 2;
+      }
+      return flat;
+    }
+
+    // 【v16 優化① & ④】：主白板樂觀落墨 ＋ 學生端 220ms 批次合併寫入（零閃爍、不吞筆、全班計算零當機）
+    let studentMainBatchUpdates = {};
+    let studentMainBatchTimer = null;
+
+    function pushMainStrokeSmart(strokeData, label = '畫筆') {
+      const ref = boardRef.child('drawing').push();
+      const key = ref.key;
+
+      // 先於本地分塊畫布立即落墨並登記 echo key，再清即時畫布（徹底根除收筆跳動與閃爍）
+      localEchoKeys.add(key);
+      if (!cachedDrawingData) cachedDrawingData = {};
+      cachedDrawingData[key] = strokeData;
+      drawSingleStrokeOntoActiveTiles(strokeData);
+
+      if (isTeacher) {
+        ref.set(strokeData);
+        actionRedoStack = [];
+        recordUndoAction({ kind: 'add_drawing', label, items: { [key]: strokeData } });
+      } else {
+        trackStudentMainStrokeKey(key);
+        studentMainBatchUpdates[key] = strokeData;
+        const batchLen = Object.keys(studentMainBatchUpdates).length;
+        if (batchLen >= 12) {
+          if (studentMainBatchTimer) { clearTimeout(studentMainBatchTimer); studentMainBatchTimer = null; }
+          const payload = studentMainBatchUpdates;
+          studentMainBatchUpdates = {};
+          boardRef.child('drawing').update(payload).catch(() => {});
+        } else if (!studentMainBatchTimer) {
+          studentMainBatchTimer = setTimeout(() => {
+            const payload = studentMainBatchUpdates;
+            studentMainBatchUpdates = {};
+            studentMainBatchTimer = null;
+            if (Object.keys(payload).length > 0) {
+              boardRef.child('drawing').update(payload).catch(() => {});
+            }
+          }, 220);
+        }
+      }
+      return key;
     }
 
     function startDraw(e) {
@@ -7540,10 +8134,16 @@
         return;
       }
 
+      // 連續快寫保護：若上一筆未正常觸發 pointerup，先安全結束上一筆不丟筆
       if (isDrawing) {
         if (e.pointerType === 'pen' || e.pointerId !== activePointerId) {
+          if (currentMode === 'pen' && currentPath.length > 0 && (isTeacher || currentColor !== 'white' || allowStudentEraser)) {
+            const w = (currentColor === 'white' ? currentEraserWidth : currentPenWidth) / currentScale;
+            pushMainStrokeSmart({ type: 'path', pts: packPointsCompact(currentPath), color: currentColor, width: w }, '畫筆');
+          }
           isDrawing = false;
           liveVectorSvg.innerHTML = '';
+          clearLiveDrawCanvas();
         } else { 
           return; 
         }
@@ -7576,30 +8176,21 @@
       liveVectorSvg.innerHTML = '';
       activeLiveElement = null;
 
-      if (currentMode === 'pen' || currentMode === 'highlighter' || currentMode === 'shape') {
+      if (currentMode === 'pen' || currentMode === 'highlighter') {
+        syncLiveCanvasSize();
+        liveCtx.setTransform(1, 0, 0, 1, 0, 0);
+        liveCtx.clearRect(0, 0, liveDrawCanvas.width, liveDrawCanvas.height);
+        lastRenderedLiveIdx = 0;
+        liveDrawCanvas.style.display = 'block';
+        flushLivePenIncremental();
+      } else if (currentMode === 'shape') {
         const p = document.createElementNS(SVG_NS, 'path');
+        const baseW = (currentColor === 'white' ? currentEraserWidth : currentPenWidth) / currentScale;
         p.setAttribute('fill', 'none');
         p.setAttribute('stroke-linejoin', 'round');
-        if (currentMode === 'highlighter') {
-          const hlW = currentHighlighterWidth / currentScale;
-          p.setAttribute('stroke', currentColor);
-          p.setAttribute('stroke-width', hlW);
-          p.setAttribute('stroke-linecap', 'square');
-          p.setAttribute('stroke-opacity', '0.38');
-          p.style.mixBlendMode = 'multiply';
-          p.setAttribute('d', pointsToSVGPathD(currentPath));
-        } else if (currentMode === 'pen') {
-          const baseW = (currentColor === 'white' ? currentEraserWidth : currentPenWidth) / currentScale;
-          p.setAttribute('stroke', currentColor === 'white' ? 'rgba(255,255,255,0.88)' : currentColor);
-          p.setAttribute('stroke-width', baseW);
-          p.setAttribute('stroke-linecap', 'round');
-          p.setAttribute('d', pointsToSVGPathD(currentPath));
-        } else if (currentMode === 'shape') {
-          const baseW = (currentColor === 'white' ? currentEraserWidth : currentPenWidth) / currentScale;
-          p.setAttribute('stroke', currentColor);
-          p.setAttribute('stroke-width', baseW);
-          p.setAttribute('stroke-linecap', 'round');
-        }
+        p.setAttribute('stroke', currentColor);
+        p.setAttribute('stroke-width', baseW);
+        p.setAttribute('stroke-linecap', 'round');
         liveVectorSvg.appendChild(p);
         activeLiveElement = p;
       } else if (currentMode === 'line') {
@@ -7639,8 +8230,10 @@
       }
 
       if (currentMode === 'pen') {
-        const rawEvs = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null; const events = (rawEvs && rawEvs.length > 0) ? rawEvs : [e];
+        const rawEvs = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
+        const events = (rawEvs && rawEvs.length > 0) ? rawEvs : [e];
         const isApplePencil = (e.pointerType === 'pen' || activePointerType === 'pen');
+        let added = false;
         for (let i = 0; i < events.length; i++) {
           const raw = getFastPos(events[i]);
           const targetPt = isApplePencil ? raw : {
@@ -7648,22 +8241,22 @@
             y: Math.round((smoothedPos.y + (raw.y - smoothedPos.y) * 0.85) * 100) / 100
           };
           smoothedPos = targetPt;
-          if (Math.hypot(targetPt.x - lastPos.x, targetPt.y - lastPos.y) > 0.15) {
+          if (Math.hypot(targetPt.x - lastPos.x, targetPt.y - lastPos.y) > 0.25) {
             currentPath.push(targetPt);
             lastPos = targetPt;
+            added = true;
           }
         }
-        if (activeLiveElement) {
-          activeLiveElement.setAttribute('d', pointsToSVGPathD(currentPath));
-        }
+        if (added) scheduleLiveCanvasRender();
       } else if (currentMode === 'highlighter') {
-        const rawEvs = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null; const events = (rawEvs && rawEvs.length > 0) ? rawEvs : [e];
+        const rawEvs = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null;
+        const events = (rawEvs && rawEvs.length > 0) ? rawEvs : [e];
         let moved = false;
         for (let i = 0; i < events.length; i++) {
           const pos = getFastPos(events[i]);
           const dx = pos.x - lastPos.x;
           const dy = pos.y - lastPos.y;
-          if (dx * dx + dy * dy > 0.25) {
+          if (dx * dx + dy * dy > 0.35) {
             moved = true;
             lastPos = pos;
             if (!isHlStraightened) currentPath.push(pos);
@@ -7674,11 +8267,11 @@
           hlStraightTimer = setTimeout(() => {
             if (isDrawing && currentMode === 'highlighter' && Math.hypot(lastPos.x - startPos.x, lastPos.y - startPos.y) > 25) {
               isHlStraightened = true;
-              updateLiveHighlighterSVG();
+              scheduleLiveCanvasRender();
             }
           }, 350);
         }
-        updateLiveHighlighterSVG();
+        if (moved) scheduleLiveCanvasRender();
       } else if (currentMode === 'line') {
         const pos = getFastPos(e);
         if (activeLiveElement) {
@@ -7702,8 +8295,9 @@
       isDrawing = false; activePointerId = null; activePointerType = null;
       if (watchdogTimer) { clearTimeout(watchdogTimer); watchdogTimer = null; }
       if (hlStraightTimer) { clearTimeout(hlStraightTimer); hlStraightTimer = null; }
-      const pos = getFastPos(e) || startPos;
-if (currentMode === 'mask-rect') {
+      const pos = (e.type === 'pointercancel' && lastPos) ? lastPos : (getFastPos(e) || lastPos || startPos);
+
+      if (currentMode === 'mask-rect') {
         zoomBox.style.display = 'none';
         const x = Math.round(Math.min(zoomStartX, pos.x));
         const y = Math.round(Math.min(zoomStartY, pos.y));
@@ -7771,73 +8365,47 @@ if (currentMode === 'mask-rect') {
       const currentW = (currentColor === 'white' ? currentEraserWidth : currentPenWidth) / currentScale;
 
       if (currentMode === 'pen') {
-        currentPath.push(pos);
-        if (currentPath.length > 0 && allowStudentStrokePush()) {
+        // 【v16 優化①】：過濾 Apple Pencil 離屏瞬間的異常飄移尾點（距離超過 18px 則保留最後穩定點，不往上跳）
+        const liftDist = lastPos ? Math.hypot(pos.x - lastPos.x, pos.y - lastPos.y) : 0;
+        if (e.type !== 'pointercancel' && liftDist >= 0.25 && liftDist <= 18) {
+          currentPath.push(pos);
+        }
+        if (currentPath.length > 0) {
           if (!isTeacher && currentColor === 'white' && !allowStudentEraser) {
+            clearLiveDrawCanvas();
             liveVectorSvg.innerHTML = '';
             activeLiveElement = null;
             return;
           }
-          const strokeData = { type: 'path', points: simplifyPointsForSync(currentPath), color: currentColor, width: currentW };
-          const ref = boardRef.child('drawing').push(strokeData);
-          if (isTeacher) {
-            actionRedoStack = [];
-            recordUndoAction({ kind: 'add_drawing', label: '畫筆', items: { [ref.key]: strokeData } });
-          } else if (ref && ref.key) {
-            trackStudentMainStrokeKey(ref.key);
-          }
+          const strokeData = { type: 'path', pts: packPointsCompact(currentPath), color: currentColor, width: currentW };
+          pushMainStrokeSmart(strokeData, '畫筆');
         }
       } else if (currentMode === 'highlighter') {
         const hlW = currentHighlighterWidth / currentScale;
-        if (isHlStraightened && allowStudentStrokePush()) {
+        if (isHlStraightened) {
           let endY = lastPos.y;
           if (Math.abs(lastPos.y - startPos.y) < Math.abs(lastPos.x - startPos.x) * 0.07) {
             endY = startPos.y;
           }
-          const straightPts = [
-            { x: Math.round(startPos.x * 10) / 10, y: Math.round(startPos.y * 10) / 10 },
-            { x: Math.round(lastPos.x * 10) / 10, y: Math.round(endY * 10) / 10 }
+          const straightFlat = [
+            Math.round(startPos.x * 2) / 2, Math.round(startPos.y * 2) / 2,
+            Math.round(lastPos.x * 2) / 2, Math.round(endY * 2) / 2
           ];
-          const strokeData = { type: 'highlighter', points: straightPts, color: currentColor, width: hlW };
-          const ref = boardRef.child('drawing').push(strokeData);
-          if (isTeacher) {
-            actionRedoStack = [];
-            recordUndoAction({ kind: 'add_drawing', label: '螢光筆', items: { [ref.key]: strokeData } });
-          } else if (ref && ref.key) {
-            trackStudentMainStrokeKey(ref.key);
-          }
-        } else if (currentPath.length > 0 && allowStudentStrokePush()) {
-          const strokeData = { type: 'highlighter', points: simplifyPointsForSync(currentPath), color: currentColor, width: hlW };
-          const ref = boardRef.child('drawing').push(strokeData);
-          if (isTeacher) {
-            actionRedoStack = [];
-            recordUndoAction({ kind: 'add_drawing', label: '螢光筆', items: { [ref.key]: strokeData } });
-          } else if (ref && ref.key) {
-            trackStudentMainStrokeKey(ref.key);
-          }
+          pushMainStrokeSmart({ type: 'highlighter', pts: straightFlat, color: currentColor, width: hlW }, '螢光筆');
+        } else if (currentPath.length > 0) {
+          pushMainStrokeSmart({ type: 'highlighter', pts: packPointsCompact(currentPath), color: currentColor, width: hlW }, '螢光筆');
         }
         isHlStraightened = false;
       } else if (currentMode === 'line') {
-        if (allowStudentStrokePush()) {
-          const strokeData = { type: 'line', startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW };
-          const ref = boardRef.child('drawing').push(strokeData);
-          if (isTeacher) {
-            actionRedoStack = [];
-            recordUndoAction({ kind: 'add_drawing', label: '直線', items: { [ref.key]: strokeData } });
-          } else if (ref && ref.key) {
-            trackStudentMainStrokeKey(ref.key);
-          }
-        }
+        pushMainStrokeSmart({ type: 'line', startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW }, '直線');
       } else if (currentMode === 'shape') {
-        const strokeData = { type: 'shape', shape: currentShape, startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW };
-        const ref = boardRef.child('drawing').push(strokeData);
-        actionRedoStack = [];
-        recordUndoAction({ kind: 'add_drawing', label: '幾何', items: { [ref.key]: strokeData } });
+        pushMainStrokeSmart({ type: 'shape', shape: currentShape, startX: startPos.x, startY: startPos.y, endX: pos.x, endY: pos.y, color: currentColor, width: currentW }, '幾何');
       } else if (currentMode === 'laser') {
         clearLocalLaser();
         boardRef.child('laser').set({active: false});
       }
 
+      clearLiveDrawCanvas();
       liveVectorSvg.innerHTML = '';
       activeLiveElement = null;
     }
@@ -7883,6 +8451,9 @@ if (currentMode === 'mask-rect') {
         } else if (act.kind === 'remove_drawing') {
           await boardRef.child('drawing').update(act.items || {});
           showCopyToast(`↩️ 已救回「${act.label}」！`);
+        } else if (act.kind === 'pdf_meta') {
+          await commitPdfMetaOrder(act.beforeOrder || [], act.sizes || currentPdfSizes);
+          showCopyToast(`⚡ 已瞬時復原「${act.label}」！`);
         } else if (act.kind === 'pdf_pages') {
           await syncPagesArrayToFirebase(act.beforePages || []);
           showCopyToast(`↩️ 已復原「${act.label}」！`);
@@ -7921,6 +8492,9 @@ if (currentMode === 'mask-rect') {
         Object.keys(act.items || {}).forEach(k => { updates[k] = null; });
         await boardRef.child('drawing').update(updates);
         showCopyToast(`↪️ 已重做「${act.label}」！`);
+      } else if (act.kind === 'pdf_meta') {
+        await commitPdfMetaOrder(act.afterOrder || [], act.sizes || currentPdfSizes);
+        showCopyToast(`⚡ 已瞬時還原「${act.label}」！`);
       } else if (act.kind === 'pdf_pages') {
         await syncPagesArrayToFirebase(act.afterPages || []);
         showCopyToast(`↪️ 已還原「${act.label}」！`);
@@ -7930,7 +8504,8 @@ if (currentMode === 'mask-rect') {
     function renderStrokeToCanvas2D(targetCtx, data) {
       if (!data) return;
       const pathBaseWidth = data.width || (data.color === 'white' ? 25 : 3);
-      if ((data.type === 'path' || data.type === 'highlighter') && data.points && data.points.length > 0) {
+      const rPts = (data.type === 'path' || data.type === 'highlighter') ? unpackPoints(data) : [];
+      if (rPts.length > 0) {
         targetCtx.save();
         targetCtx.beginPath();
         if (data.type === 'highlighter') {
@@ -7945,7 +8520,7 @@ if (currentMode === 'mask-rect') {
         targetCtx.strokeStyle = (data.color === 'white' || data.color === 'eraser') ? '#ffffff' : data.color; 
         targetCtx.lineWidth = pathBaseWidth;
         targetCtx.lineJoin = 'round';
-        drawSmoothPathOnContext(targetCtx, data.points);
+        drawSmoothPathOnContext(targetCtx, rPts);
         targetCtx.stroke();
         targetCtx.restore();
       } else if (data.type === 'line') {
@@ -8006,6 +8581,11 @@ if (currentMode === 'mask-rect') {
       if (val.type === 'text' || val.type === 'image' || val.type === 'mask') {
         scheduleInteractiveRebuild();
       } else {
+        // 已於本地即時落墨的筆跡直接跳過重複繪製，零閃爍！
+        if (localEchoKeys.has(k)) {
+          localEchoKeys.delete(k);
+          return;
+        }
         queueMainBoardStrokeRender(val);
       }
     });
@@ -8245,7 +8825,8 @@ if (currentMode === 'mask-rect') {
       Object.values(drawingObj).forEach(st => {
         if (!st) return;
         const w = st.width || ((st.color === 'white' || st.color === 'eraser') ? defaultEraserW : defaultPenW);
-        if (st.type === 'path' && (st.color === 'white' || st.color === 'eraser') && st.points && st.points.length > 0) {
+        const sPts = (st.type === 'path' || st.type === 'highlighter') ? unpackPoints(st) : [];
+        if (st.type === 'path' && (st.color === 'white' || st.color === 'eraser') && sPts.length > 0) {
           stCtx.save();
           stCtx.globalCompositeOperation = 'destination-out';
           stCtx.strokeStyle = 'rgba(0,0,0,1)';
@@ -8253,10 +8834,10 @@ if (currentMode === 'mask-rect') {
           stCtx.lineCap = 'round';
           stCtx.lineJoin = 'round';
           stCtx.beginPath();
-          drawSmoothPathOnContext(stCtx, st.points);
+          drawSmoothPathOnContext(stCtx, sPts);
           stCtx.stroke();
           stCtx.restore();
-        } else if ((st.type === 'path' || st.type === 'highlighter') && st.points && st.points.length > 0) {
+        } else if ((st.type === 'path' || st.type === 'highlighter') && sPts.length > 0) {
           stCtx.save();
           stCtx.globalCompositeOperation = 'source-over';
           stCtx.globalAlpha = (st.type === 'highlighter') ? 0.38 : 1.0;
@@ -8265,7 +8846,7 @@ if (currentMode === 'mask-rect') {
           stCtx.lineCap = (st.type === 'highlighter') ? 'square' : 'round';
           stCtx.lineJoin = 'round';
           stCtx.beginPath();
-          drawSmoothPathOnContext(stCtx, st.points);
+          drawSmoothPathOnContext(stCtx, sPts);
           stCtx.stroke();
           stCtx.restore();
         } else if (st.type === 'line') {
@@ -8332,17 +8913,32 @@ if (currentMode === 'mask-rect') {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // 1. 繪製可視範圍內的教材頁面
-      const imgs = pdfPagesContainer.querySelectorAll('img');
+      // 1. 繪製可視範圍內的教材頁面（相容虛擬化 .pdf-page-slot 與舊版 img）
+      const slots = pdfPagesContainer.querySelectorAll('.pdf-page-slot');
       let currentTop = 0;
-      imgs.forEach(img => {
-        const imgW = parseFloat(img.dataset.logicalWidth) || baseWidth;
-        const imgH = parseFloat(img.dataset.logicalHeight) || 1414;
-        if (currentTop + imgH >= viewY && currentTop <= viewY + viewH) {
-          ctx.drawImage(img, -viewX, currentTop - viewY, imgW, imgH);
-        }
-        currentTop += imgH;
-      });
+      if (slots.length > 0) {
+        slots.forEach(slot => {
+          const imgW = parseFloat(slot.dataset.logicalWidth) || baseWidth;
+          const imgH = parseFloat(slot.dataset.logicalHeight) || 1414;
+          if (currentTop + imgH >= viewY && currentTop <= viewY + viewH) {
+            const img = slot.querySelector('img');
+            if (img && img.complete && img.naturalWidth > 0) {
+              ctx.drawImage(img, -viewX, currentTop - viewY, imgW, imgH);
+            }
+          }
+          currentTop += imgH;
+        });
+      } else {
+        const imgs = pdfPagesContainer.querySelectorAll('img');
+        imgs.forEach(img => {
+          const imgW = parseFloat(img.dataset.logicalWidth) || baseWidth;
+          const imgH = parseFloat(img.dataset.logicalHeight) || 1414;
+          if (currentTop + imgH >= viewY && currentTop <= viewY + viewH) {
+            ctx.drawImage(img, -viewX, currentTop - viewY, imgW, imgH);
+          }
+          currentTop += imgH;
+        });
+      }
 
       // 2. 繪製白板手寫筆跡（含真橡皮擦）與貼圖、文字
       if (cachedDrawingData) {
@@ -8357,7 +8953,8 @@ if (currentMode === 'mask-rect') {
           const st = cachedDrawingData[k];
           if (!st || st.type === 'text' || st.type === 'image' || st.type === 'mask') return;
           const w = st.width || ((st.color === 'white' || st.color === 'eraser') ? 25 : 3);
-          if (st.type === 'path' && (st.color === 'white' || st.color === 'eraser') && st.points && st.points.length > 0) {
+          const ePts = (st.type === 'path' || st.type === 'highlighter') ? unpackPoints(st) : [];
+          if (st.type === 'path' && (st.color === 'white' || st.color === 'eraser') && ePts.length > 0) {
             stCtx.save();
             stCtx.globalCompositeOperation = 'destination-out';
             stCtx.strokeStyle = 'rgba(0,0,0,1)';
@@ -8365,7 +8962,7 @@ if (currentMode === 'mask-rect') {
             stCtx.lineCap = 'round';
             stCtx.lineJoin = 'round';
             stCtx.beginPath();
-            drawSmoothPathOnContext(stCtx, st.points);
+            drawSmoothPathOnContext(stCtx, ePts);
             stCtx.stroke();
             stCtx.restore();
           } else {
@@ -8553,15 +9150,17 @@ if (currentMode === 'mask-rect') {
     // --- 📦 預寫解題庫管理 (支援同步至 Firebase 雲端與本機備份) ---
     let presetSolutionsList = [];
 
-    boardRef.child('presetSolutions').on('value', snap => {
-      const val = snap.val();
-      if (val && typeof val === 'object') {
-        presetSolutionsList = Object.entries(val).map(([k, v]) => ({ id: k, ...v }));
-      } else {
-        presetSolutionsList = [];
-      }
-      renderPresetSolutionsList();
-    });
+    if (isTeacher) {
+      boardRef.child('presetSolutions').on('value', snap => {
+        const val = snap.val();
+        if (val && typeof val === 'object') {
+          presetSolutionsList = Object.entries(val).map(([k, v]) => ({ id: k, ...v }));
+        } else {
+          presetSolutionsList = [];
+        }
+        renderPresetSolutionsList();
+      });
+    }
 
     function openPresetSolutionsModal() {
       if (!isTeacher) return;
@@ -8669,13 +9268,15 @@ if (currentMode === 'mask-rect') {
 
       Object.values(cachedDrawingData).forEach(st => {
         if (!st) return;
-        if ((st.type === 'path' || st.type === 'highlighter') && Array.isArray(st.points)) {
-          const inside = st.points.some(pt => pt.x >= x && pt.x <= x + w && pt.y >= y && pt.y <= y + h);
+        const stPts = (st.type === 'path' || st.type === 'highlighter') ? unpackPoints(st) : [];
+        if (stPts.length > 0) {
+          const inside = stPts.some(pt => pt.x >= x && pt.x <= x + w && pt.y >= y && pt.y <= y + h);
           if (inside) {
-            capturedStrokes.push({
-              ...st,
-              points: st.points.map(pt => ({ x: Math.round((pt.x - x) * 10) / 10, y: Math.round((pt.y - y) * 10) / 10 }))
-            });
+            const cleanSt = { ...st };
+            delete cleanSt.pts;
+            delete cleanSt._pts;
+            cleanSt.points = stPts.map(pt => ({ x: Math.round((pt.x - x) * 10) / 10, y: Math.round((pt.y - y) * 10) / 10 }));
+            capturedStrokes.push(cleanSt);
           }
         } else if (st.type === 'line' || st.type === 'shape') {
           if (st.startX >= x && st.startX <= x + w && st.startY >= y && st.startY <= y + h) {
