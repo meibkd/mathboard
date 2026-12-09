@@ -1366,7 +1366,7 @@
   <div id="student-timer-float">00:00</div>
 
   <div id="pin-overlay">
-    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v16</span></h1>
+    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v16.1</span></h1>
     <p>請輸入老師提供的 4 位數加入碼</p>
     <input type="number" id="pin-input" placeholder="0000" inputmode="numeric">
     <button id="btn-join" onclick="verifyPin()">進入教室</button>
@@ -1374,7 +1374,7 @@
   </div>
 
   <div id="toolbar">
-    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v16</div>
+    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v16.1</div>
 
     <div id="teacher-pin-display" class="teacher-only" style="background: #E91E63; color: white; padding: 4px 10px; border-radius: 15px; font-weight: bold; font-size: 13px;">🔑 加入碼: ----</div>
     <div id="presence-count" class="teacher-only" title="目前已連線的學生人數">👥 學生 0 人</div>
@@ -1732,7 +1732,7 @@
     let lastCursorBoardPos = { x: 500, y: 380 };
     let hasTrackedCursor = false;
 
-    const APP_VERSION = 'v16';
+    const APP_VERSION = 'v16.1';
     const urlParams = new URLSearchParams(window.location.search);
     const roomID = urlParams.get('room') || '教室1';
 
@@ -4915,12 +4915,14 @@
     }
 
     // =========================================================================
-    // 【v16 優化③ & ④】：獨立頁面倉庫 (pdfPageStore) + 極輕量索引 (pdfMeta)
-    // 刪頁 / 上下移頁 / 復原刪頁皆不重傳任何圖片（0.15 秒完成），並啟用可視區圖片虛擬化！
+    // 【v16.1 優化③ & ④】：獨立頁面倉庫 (pdfPageStore) + 極輕量索引 (pdfMeta)
+    // 支援零上傳直接索引舊版 pdfPages/pages/*，即使 43+ 頁講義刪頁/移頁也僅寫入 ~2KB（0.15 秒完成，絕不斷線）！
     // =========================================================================
     let currentPdfOrder = [];
     let currentPdfSizes = {};
     let usingModernPdfMeta = false;
+    let cachedLegacyPdfPageKeys = [];
+    let isPdfMetaBusy = false;
     const localPageDataCache = {};
     const fetchingPageIds = new Set();
 
@@ -4928,114 +4930,155 @@
       return 'pg_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
     }
 
+    // 依頁面 ID 取得對應的單頁 Firebase 節點（相容新倉庫 pg_* 與舊版零搬遷 legacy_*）
+    function getPdfPageFirebaseRef(pid) {
+      if (typeof pid === 'string' && pid.startsWith('legacy_')) {
+        return boardRef.child('pdfPages/pages/' + pid.slice(7));
+      }
+      return boardRef.child('pdfPageStore/' + pid);
+    }
+
     async function commitPdfMetaOrder(nextOrder, nextSizes) {
       if (!nextOrder || nextOrder.length === 0) {
-        await boardRef.child('pdfMeta').remove();
-        await boardRef.child('pdfPages').remove().catch(() => {});
+        // 寫入 cleared 標記而非直接刪除，確保舊版 pdfPages 不會復活且仍可 0.1 秒復原救回
+        await boardRef.child('pdfMeta').set({
+          order: [],
+          sizes: {},
+          totalHeight: 0,
+          maxWidth: 1000,
+          cleared: true,
+          updatedAt: Date.now()
+        });
         return;
       }
       let totalH = 0, maxW = 1000;
+      const prunedSizes = {};
       nextOrder.forEach(pid => {
         const sz = (nextSizes && nextSizes[pid]) || { w: 1000, h: 1414 };
+        prunedSizes[pid] = { w: sz.w || 1000, h: sz.h || 1414 };
         totalH += (sz.h || 1414);
         if (sz.w && sz.w > maxW) maxW = sz.w;
       });
       await boardRef.child('pdfMeta').set({
         order: nextOrder,
-        sizes: nextSizes,
+        sizes: prunedSizes,
         totalHeight: totalH,
         maxWidth: maxW,
+        cleared: false,
         updatedAt: Date.now()
       });
     }
 
-    // 若舊教室殘留 v15 的 pdfPages，首次編輯前無痛轉存成 v16 獨立倉庫（此後刪頁永遠秒完成）
+    // 【v16.1 核心修復】：舊教室有數十頁 v15 講義時，完全不重傳任何圖片！
+    // 直接建立 ~2KB 的輕量索引指向既有 pdfPages/pages/*，徹底根除大封包造成 Firebase 斷線重連迴圈！
     async function ensureModernPdfMetaMigrated() {
       if (usingModernPdfMeta && currentPdfOrder.length > 0) return;
       if (!cachedPdfPagesList || cachedPdfPagesList.length === 0) return;
+
       const nextOrder = [];
       const nextSizes = {};
-      const storeUpdates = {};
-      cachedPdfPagesList.forEach(p => {
-        const pid = generatePdfPageId();
+      cachedPdfPagesList.forEach((p, idx) => {
+        const legacyKey = (cachedLegacyPdfPageKeys && cachedLegacyPdfPageKeys[idx] !== undefined)
+          ? String(cachedLegacyPdfPageKeys[idx])
+          : String(idx);
+        const pid = 'legacy_' + legacyKey;
         nextOrder.push(pid);
-        nextSizes[pid] = { w: p.width || 1000, h: p.height || 1414 };
-        localPageDataCache[pid] = p;
-        storeUpdates[pid] = p;
+        nextSizes[pid] = { w: (p && p.width) || 1000, h: (p && p.height) || 1414 };
+        if (p) localPageDataCache[pid] = p;
       });
-      await boardRef.child('pdfPageStore').update(storeUpdates);
+
       currentPdfOrder = nextOrder;
       currentPdfSizes = nextSizes;
       usingModernPdfMeta = true;
+      detachLegacyPdfPagesListener();
       await commitPdfMetaOrder(nextOrder, nextSizes);
-      await boardRef.child('pdfPages').remove().catch(() => {});
     }
 
     async function deletePage(index) {
-      if (!isTeacher) return;
+      if (!isTeacher || isPdfMetaBusy) return;
       if (!confirm(`確定要刪除「第 ${index + 1} 頁」講義嗎？（瞬時刪除，若誤刪可按 ↩️ 復原 救回）`)) return;
-      if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
-        await ensureModernPdfMetaMigrated();
-      }
-      if (index < 0 || index >= currentPdfOrder.length) return;
-      const beforeOrder = [...currentPdfOrder];
-      const afterOrder = [...currentPdfOrder];
-      afterOrder.splice(index, 1);
+      isPdfMetaBusy = true;
+      try {
+        if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
+          await ensureModernPdfMetaMigrated();
+        }
+        if (index < 0 || index >= currentPdfOrder.length) return;
+        const beforeOrder = [...currentPdfOrder];
+        const afterOrder = [...currentPdfOrder];
+        afterOrder.splice(index, 1);
 
-      actionRedoStack = [];
-      recordUndoAction({
-        kind: 'pdf_meta',
-        label: `刪第${index + 1}頁`,
-        beforeOrder,
-        afterOrder,
-        sizes: { ...currentPdfSizes }
-      });
-      await commitPdfMetaOrder(afterOrder, currentPdfSizes);
-      showCopyToast(`⚡ 已秒刪第 ${index + 1} 頁！（可按 ↩️ 復原 秒速救回）`);
+        actionRedoStack = [];
+        recordUndoAction({
+          kind: 'pdf_meta',
+          label: `刪第${index + 1}頁`,
+          beforeOrder,
+          afterOrder,
+          sizes: { ...currentPdfSizes }
+        });
+        await commitPdfMetaOrder(afterOrder, currentPdfSizes);
+        showCopyToast(`⚡ 已秒刪第 ${index + 1} 頁！（可按 ↩️ 復原 秒速救回）`);
+      } catch (err) {
+        console.error('deletePage error:', err);
+        showCopyToast("⚠️ 刪除頁面時網路稍有延遲，請稍候重試");
+      } finally {
+        isPdfMetaBusy = false;
+      }
     }
 
     async function movePage(index, dir) {
-      if (!isTeacher) return;
-      if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
-        await ensureModernPdfMetaMigrated();
-      }
-      if (index + dir < 0 || index + dir >= currentPdfOrder.length) return;
-      const beforeOrder = [...currentPdfOrder];
-      const afterOrder = [...currentPdfOrder];
-      const temp = afterOrder[index];
-      afterOrder[index] = afterOrder[index + dir];
-      afterOrder[index + dir] = temp;
+      if (!isTeacher || isPdfMetaBusy) return;
+      isPdfMetaBusy = true;
+      try {
+        if (!usingModernPdfMeta && cachedPdfPagesList.length > 0) {
+          await ensureModernPdfMetaMigrated();
+        }
+        if (index + dir < 0 || index + dir >= currentPdfOrder.length) return;
+        const beforeOrder = [...currentPdfOrder];
+        const afterOrder = [...currentPdfOrder];
+        const temp = afterOrder[index];
+        afterOrder[index] = afterOrder[index + dir];
+        afterOrder[index + dir] = temp;
 
-      actionRedoStack = [];
-      recordUndoAction({
-        kind: 'pdf_meta',
-        label: '移動頁面',
-        beforeOrder,
-        afterOrder,
-        sizes: { ...currentPdfSizes }
-      });
-      await commitPdfMetaOrder(afterOrder, currentPdfSizes);
-      showCopyToast("⚡ 已調整頁面順序！");
+        actionRedoStack = [];
+        recordUndoAction({
+          kind: 'pdf_meta',
+          label: '移動頁面',
+          beforeOrder,
+          afterOrder,
+          sizes: { ...currentPdfSizes }
+        });
+        await commitPdfMetaOrder(afterOrder, currentPdfSizes);
+        showCopyToast("⚡ 已調整頁面順序！");
+      } catch (err) {
+        console.error('movePage error:', err);
+        showCopyToast("⚠️ 移動頁面時網路稍有延遲，請稍候重試");
+      } finally {
+        isPdfMetaBusy = false;
+      }
     }
 
     async function syncPagesArrayToFirebase(newPagesArr) {
-      // 保留給舊版復原紀錄相容用
+      // 保留給舊版復原紀錄相容用：強制每 2 頁拆包上傳，絕不一次傳大封包！
       if (!newPagesArr || newPagesArr.length === 0) {
-        await boardRef.child('pdfMeta').remove();
-        await boardRef.child('pdfPages').remove();
+        await commitPdfMetaOrder([], {});
         return;
       }
       const nextOrder = [];
       const nextSizes = {};
-      const storeUpdates = {};
-      newPagesArr.forEach(p => {
-        const pid = generatePdfPageId();
-        nextOrder.push(pid);
-        nextSizes[pid] = { w: p.width || 1000, h: p.height || 1414 };
-        localPageDataCache[pid] = p;
-        storeUpdates[pid] = p;
-      });
-      await boardRef.child('pdfPageStore').update(storeUpdates);
+      const CHUNK = 2;
+      for (let i = 0; i < newPagesArr.length; i += CHUNK) {
+        const batch = {};
+        const slice = newPagesArr.slice(i, i + CHUNK);
+        slice.forEach(p => {
+          const pid = generatePdfPageId();
+          nextOrder.push(pid);
+          nextSizes[pid] = { w: p.width || 1000, h: p.height || 1414 };
+          localPageDataCache[pid] = p;
+          batch[pid] = p;
+        });
+        await boardRef.child('pdfPageStore').update(batch);
+        await new Promise(r => setTimeout(r, 25));
+      }
       await commitPdfMetaOrder(nextOrder, nextSizes);
     }
 
@@ -5090,7 +5133,7 @@
                 workingSizes[pid] = { w: pObj.width || 1000, h: pObj.height || 1414 };
                 localPageDataCache[pid] = pObj;
                 storeBatch[pid] = pObj;
-                if (Object.keys(storeBatch).length >= 3) {
+                if (Object.keys(storeBatch).length >= 2) {
                   await boardRef.child('pdfPageStore').update({ ...storeBatch });
                   for (const k in storeBatch) delete storeBatch[k];
                 }
@@ -5130,7 +5173,7 @@
         }
 
         // 情況 B：一般連續新增或追加在末尾（每 3 頁自動拆包寫入獨立倉庫，立即顯示）
-        const CHUNK_SIZE = 3;
+        const CHUNK_SIZE = 2;
         let pendingStore = {};
         let pendingIds = [];
         let firstBatchSent = hadExistingPages;
@@ -5249,25 +5292,30 @@
       }
     });
 
-    function clearPDF() {
-      if (!isTeacher) return;
+    async function clearPDF() {
+      if (!isTeacher || isPdfMetaBusy) return;
       if (confirm("確定清除目前所有的教材背景（PDF / 圖片）嗎？（若誤刪可按 ↩️ 復原 救回）")) { 
-        if (usingModernPdfMeta && currentPdfOrder.length > 0) {
-          actionRedoStack = [];
-          recordUndoAction({
-            kind: 'pdf_meta',
-            label: '刪全部教材',
-            beforeOrder: [...currentPdfOrder],
-            afterOrder: [],
-            sizes: { ...currentPdfSizes }
-          });
-          boardRef.child('pdfMeta').remove();
-        } else if (cachedPdfPagesList && cachedPdfPagesList.length > 0) {
-          actionRedoStack = [];
-          recordUndoAction({ kind: 'pdf_pages', label: '刪全部教材', beforePages: [...cachedPdfPagesList], afterPages: [] });
-          boardRef.child('pdfPages').remove();
+        isPdfMetaBusy = true;
+        try {
+          if (!usingModernPdfMeta && cachedPdfPagesList && cachedPdfPagesList.length > 0) {
+            await ensureModernPdfMetaMigrated();
+          }
+          if (currentPdfOrder.length > 0) {
+            actionRedoStack = [];
+            recordUndoAction({
+              kind: 'pdf_meta',
+              label: '刪全部教材',
+              beforeOrder: [...currentPdfOrder],
+              afterOrder: [],
+              sizes: { ...currentPdfSizes }
+            });
+            await commitPdfMetaOrder([], {});
+            showCopyToast("🗑️ 已清空教材背景（可按 ↩️ 復原 秒速救回）");
+          }
+          document.getElementById('pdf-upload').value = '';
+        } finally {
+          isPdfMetaBusy = false;
         }
-        document.getElementById('pdf-upload').value = ''; 
       }
     }
 
@@ -5378,7 +5426,7 @@
             // 學生端加上 0~500ms 隨機錯峰抓取，避免 30 台載具同秒拉取同一頁圖片導致塞車
             const jitter = isTeacher ? 0 : Math.floor(Math.random() * 500);
             setTimeout(() => {
-              onceWithTimeout(boardRef.child('pdfPageStore/' + pid), 9000).then(s => {
+              onceWithTimeout(getPdfPageFirebaseRef(pid), 9000).then(s => {
                 fetchingPageIds.delete(pid);
                 const pData = s.val();
                 if (pData) {
@@ -5404,10 +5452,22 @@
       cachedPdfPagesList = nextPagesList;
     }
 
+    let legacyPdfPagesListenerRef = null;
+    let legacyPdfPagesCallback = null;
+
+    function detachLegacyPdfPagesListener() {
+      if (legacyPdfPagesListenerRef && legacyPdfPagesCallback) {
+        try { legacyPdfPagesListenerRef.off('value', legacyPdfPagesCallback); } catch (e) {}
+      }
+      legacyPdfPagesListenerRef = null;
+      legacyPdfPagesCallback = null;
+    }
+
     let lastRenderedPdfMetaSig = '';
     boardRef.child('pdfMeta').on('value', snap => {
       const meta = snap.val();
-      if (!meta || !Array.isArray(meta.order) || meta.order.length === 0) {
+      // 尚未升級成 v16 pdfMeta 的舊教室：按需掛載舊版 pdfPages 讀取（一旦有 pdfMeta 就不整包下載舊講義！）
+      if (!meta) {
         if (usingModernPdfMeta) {
           usingModernPdfMeta = false;
           currentPdfOrder = [];
@@ -5417,6 +5477,21 @@
           pdfPagesContainer.innerHTML = '';
           initBlankBoard();
         }
+        attachLegacyPdfPagesListener();
+        return;
+      }
+
+      // 只要有 pdfMeta（含 cleared: true），立刻卸載舊版整包監聽，避免學生端下載整份 43 頁舊檔
+      detachLegacyPdfPagesListener();
+
+      if (meta.cleared === true || !Array.isArray(meta.order) || meta.order.length === 0) {
+        usingModernPdfMeta = true;
+        currentPdfOrder = [];
+        currentPdfSizes = {};
+        lastRenderedPdfMetaSig = '';
+        cachedPdfPagesList = [];
+        pdfPagesContainer.innerHTML = '';
+        initBlankBoard();
         return;
       }
 
@@ -5471,34 +5546,43 @@
       scheduleInteractiveRebuild();
     });
 
-    // 向下相容舊教室 v15 的 pdfPages 節點（當 pdfMeta 不存在時才生效）
+    // 向下相容舊教室 v15 的 pdfPages 節點（僅當 pdfMeta 尚不存在時按需掛載）
     let lastRenderedPageCount = 0;
-    boardRef.child('pdfPages').on('value', snap => {
+    function attachLegacyPdfPagesListener() {
+      if (legacyPdfPagesListenerRef || usingModernPdfMeta) return;
+      legacyPdfPagesListenerRef = boardRef.child('pdfPages');
+      legacyPdfPagesCallback = snap => {
       if (usingModernPdfMeta) return;
       const data = snap.val();
       if (!data || !data.pages) {
         lastRenderedPageCount = 0;
         currentSessionId = 0;
+        cachedLegacyPdfPageKeys = [];
         cachedPdfPagesList = [];
         pdfPagesContainer.innerHTML = '';
         initBlankBoard();
         return;
       }
 
-      const validPages = Object.keys(data.pages)
-        .sort((a, b) => Number(a) - Number(b))
-        .map(k => data.pages[k])
-        .filter(Boolean);
+      const sortedKeys = Object.keys(data.pages)
+        .filter(k => !!data.pages[k])
+        .sort((a, b) => Number(a) - Number(b));
+      const validPages = sortedKeys.map(k => data.pages[k]);
 
       if (validPages.length === 0) {
         lastRenderedPageCount = 0;
         currentSessionId = 0;
+        cachedLegacyPdfPageKeys = [];
         cachedPdfPagesList = [];
         pdfPagesContainer.innerHTML = '';
         initBlankBoard();
         return;
       }
 
+      cachedLegacyPdfPageKeys = sortedKeys;
+      sortedKeys.forEach((k, idx) => {
+        localPageDataCache['legacy_' + k] = validPages[idx];
+      });
       cachedPdfPagesList = validPages;
       const incomingSessionId = data.sessionId || 0;
       const isSameSessionAppend = (
@@ -5558,7 +5642,9 @@
         mainArea.scrollTop = prevScrollTop;
         mainArea.scrollLeft = prevScrollLeft;
       }
-    });
+      };
+      legacyPdfPagesListenerRef.on('value', legacyPdfPagesCallback);
+    }
 
     let isRemoteScrolling = false;
     mainArea.addEventListener('scroll', () => {
