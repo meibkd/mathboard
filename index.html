@@ -1371,7 +1371,7 @@
   <div id="student-timer-float">00:00</div>
 
   <div id="pin-overlay">
-    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v16.3</span></h1>
+    <h1>MathBoard 數位教室 <span style="font-size:16px;background:#ffeb3b;color:#111;padding:3px 10px;border-radius:12px;vertical-align:middle;">v16.4</span></h1>
     <p>請輸入老師提供的 4 位數加入碼</p>
     <input type="number" id="pin-input" placeholder="0000" inputmode="numeric">
     <button id="btn-join" onclick="verifyPin()">進入教室</button>
@@ -1379,7 +1379,7 @@
   </div>
 
   <div id="toolbar">
-    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v16.3</div>
+    <div id="room-badge" onclick="forceReloadLatestVersion()" title="點擊可強制重新抓最新版網頁（破除平板快取）" style="cursor:pointer;">🏫 教室1 · v16.4</div>
 
     <div id="teacher-pin-display" class="teacher-only" style="background: #E91E63; color: white; padding: 4px 10px; border-radius: 15px; font-weight: bold; font-size: 13px;">🔑 加入碼: ----</div>
     <div id="presence-count" class="teacher-only" title="目前已連線的學生人數">👥 學生 0 人</div>
@@ -1516,16 +1516,10 @@
     <div id="sticky-bottom-controls" class="teacher-only">
       <div class="sticky-toolbar">
         <div style="display:flex; gap:5px; align-items:center; flex-wrap:wrap;">
-          <button type="button" class="s-tool-mini s-active" id="sc-pen-btn" onclick="setStickyTool('pen', stickyColor || '#111', this)" title="切換回手寫畫筆模式">✏️ 寫字</button>
-          <div class="s-color-dot s-active" id="sc-black" style="background:#111;" onclick="setStickyColor('#111', this)" title="黑筆"></div>
-          <div class="s-color-dot" id="sc-red" style="background:#e53935;" onclick="setStickyColor('#e53935', this)" title="紅筆"></div>
-          <div class="s-color-dot" id="sc-blue" style="background:#1e88e5;" onclick="setStickyColor('#1e88e5', this)" title="藍筆"></div>
-          <div class="s-color-dot" id="sc-green" style="background:#2e7d32;" onclick="setStickyColor('#2e7d32', this)" title="綠筆"></div>
-          <div class="s-color-dot" id="sc-orange" style="background:#f57c00;" onclick="setStickyColor('#f57c00', this)" title="橘筆"></div>
-          <button type="button" class="s-tool-mini" id="sc-width-btn" onclick="cycleStickyPenWidth()" title="切換筆記畫筆粗細">粗細:細</button>
-          <button type="button" class="s-tool-mini" id="sc-line" onclick="setStickyTool('line', null, this)" title="畫直線與幾何輔助線（使用目前所選筆色）">📏 直線</button>
-          <button type="button" class="s-tool-mini" id="sc-hl" onclick="toggleStickyHighlighter()" title="螢光筆標註重點（再點切換黃/綠/粉；拉長停頓 0.35 秒自動拉直）">🖍️ 螢光</button>
-          <button type="button" class="s-tool-mini" id="sc-eraser" onclick="setStickyTool('eraser', 'white', this)">🧽 擦子</button>
+          <button type="button" class="s-tool-mini s-active" id="sc-shared-btn" onclick="setStickyTool('shared', null, this)" title="與主白板／浮動工具箱完全共用畫筆、顏色、粗細、直線、螢光筆、幾何與橡皮擦（點擊可退出遮罩或調圖回到書寫）">
+            <span id="sc-shared-dot" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:black;border:1px solid #888;vertical-align:middle;margin-right:3px;"></span>
+            <span id="sc-shared-label">✏️ 共用畫筆 4px</span>
+          </button>
         </div>
         <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="s-tool-mini" style="background:#00897B;color:#fff;border-color:#00695C;" onclick="pasteLassoToStickyNote()" title="貼上剛用 AI 套索複製的截圖或剪貼簿圖片">📋 貼截圖</button>
@@ -1737,7 +1731,7 @@
     let lastCursorBoardPos = { x: 500, y: 380 };
     let hasTrackedCursor = false;
 
-    const APP_VERSION = 'v16.3';
+    const APP_VERSION = 'v16.4';
     const TOTAL_ROOMS = 12;
     const urlParams = new URLSearchParams(window.location.search);
     const roomID = urlParams.get('room') || '教室1';
@@ -4357,6 +4351,7 @@
       if (floatLbl) floatLbl.innerText = prefix;
       if (floatSlider) floatSlider.value = activeW;
       if (floatVal) floatVal.innerText = activeW + 'px';
+      if (typeof syncStickySharedToolUI === 'function') syncStickySharedToolUI();
     }
 
     let zoomTileRefreshTimer = null;
@@ -5914,15 +5909,11 @@
     const stickyResizeCorner = document.getElementById('sticky-resize-corner');
     const sCtx = stickyCanvas.getContext('2d');
 
-    let stickyColor = isTeacher ? '#111' : '#1e88e5';
-    let stickyMode = 'pen'; // 'pen' | 'line' | 'highlighter' | 'eraser' | 'mask' | 'move-img'
-    let stickyPenWidths = [3, 5.5, 9];
-    let stickyPenWidthLabels = ['粗細:細', '粗細:中', '粗細:粗'];
-    let stickyPenWidthIdx = (typeof savedPenPrefs.stickyIdx === 'number' && savedPenPrefs.stickyIdx >= 0 && savedPenPrefs.stickyIdx < 3) ? savedPenPrefs.stickyIdx : 0;
+    // 【v16.4 方案 A 共用筆】：隨堂筆記本全面共用主工具列／浮動工具箱的畫筆、色筆、粗細滑桿、直線、螢光筆、幾何與橡皮擦！
+    let stickyColor = isTeacher ? (lastPenColor || 'black') : '#1e88e5';
+    let stickyMode = 'shared'; // 'shared' (共用主白板筆具) | 'mask' (筆記遮罩) | 'move-img' (調圖)
+    let stickyPenWidthIdx = 0;
     let studentOwnStickyStrokeKeys = {}; // 學生端記錄自己在各頁畫下的筆跡 key，按復原時只退回自己寫的筆跡
-    const stickyHlColors = ['#ffeb3b', '#69f0ae', '#ff80ab'];
-    const stickyHlLabels = ['🖍️黃', '🖍️綠', '🖍️粉'];
-    let stickyHlColorIdx = 0;
     let stickyHlStraightTimer = null;
     let isStickyHlStraightened = false;
     let stickyStartPt = null;
@@ -6468,40 +6459,152 @@
       window.addEventListener('pointercancel', endCornerResize);
     }
 
-    function cycleStickyPenWidth() {
-      if (!isTeacher && isLocked) return;
-      stickyPenWidthIdx = (stickyPenWidthIdx + 1) % stickyPenWidths.length;
-      const btn = document.getElementById('sc-width-btn');
-      if (btn) btn.innerText = stickyPenWidthLabels[stickyPenWidthIdx];
-      savePenPrefsToLocal();
+    // 依筆記本實際顯示寬度，將主工具列粗細滑桿 (CSS px) 精準換算為筆記邏輯寬度，讓主白板與筆記本粗細視覺 1:1 一致
+    function getStickyLogicalStrokeWidth(kind) {
+      const wrapW = Math.max(240, (stickyWrap && stickyWrap.getBoundingClientRect().width) || parseInt(stickyWrap?.style.width) || 520);
+      const ratio = stickyLogicalW / wrapW;
+      if (kind === 'eraser') {
+        return Math.max(10, Math.min(120, Math.round(currentEraserWidth * ratio * 10) / 10));
+      }
+      if (kind === 'highlighter') {
+        return Math.max(12, Math.min(72, Math.round(currentHighlighterWidth * ratio * 0.8 * 10) / 10));
+      }
+      return Math.max(1.5, Math.min(90, Math.round(currentPenWidth * ratio * 10) / 10));
     }
-    // 啟動時將記憶的筆記粗細與主白板粗細同步至按鈕介面
+
+    // 解析目前隨堂筆記本應該使用的有效筆具（共用主工具列，同時相容筆記專屬遮罩／調圖）
+    function getStickyEffectiveTool() {
+      if (isTeacher && stickyMode === 'mask') return { mode: 'mask', color: '#3F51B5', width: 2, screenWidth: 2 };
+      if (isTeacher && stickyMode === 'move-img') return { mode: 'move-img', color: '#2196F3', width: 2, screenWidth: 2 };
+
+      if (currentMode === 'pen' && currentColor === 'white') {
+        if (!isTeacher && !allowStudentEraser) {
+          const safeCol = lastPenColor || (isTeacher ? 'black' : '#1e88e5');
+          return { mode: 'pen', color: safeCol, width: getStickyLogicalStrokeWidth('pen'), screenWidth: currentPenWidth };
+        }
+        return { mode: 'eraser', color: 'eraser', width: getStickyLogicalStrokeWidth('eraser'), screenWidth: currentEraserWidth };
+      }
+      if (currentMode === 'highlighter') {
+        const hlCol = currentColor || lastHighlighterColor || '#ffeb3b';
+        return { mode: 'highlighter', color: hlCol, width: getStickyLogicalStrokeWidth('highlighter'), screenWidth: currentHighlighterWidth };
+      }
+      if (currentMode === 'line') {
+        const lnCol = (currentColor && currentColor !== 'white') ? currentColor : (lastPenColor || 'black');
+        return { mode: 'line', color: lnCol, width: getStickyLogicalStrokeWidth('pen'), screenWidth: currentPenWidth };
+      }
+      if (currentMode === 'shape') {
+        const shCol = (currentColor && currentColor !== 'white') ? currentColor : (lastPenColor || 'black');
+        return { mode: 'shape', shape: currentShape || 'circle', color: shCol, width: getStickyLogicalStrokeWidth('pen'), screenWidth: currentPenWidth };
+      }
+      // 主白板停在移動／雷射／套索／框選放大等非繪圖模式時，在筆記本內下筆自動使用共用畫筆，絕不卡筆
+      const penCol = (currentColor && currentColor !== 'white' && currentMode === 'pen')
+        ? currentColor
+        : (lastPenColor || (isTeacher ? 'black' : '#1e88e5'));
+      return { mode: 'pen', color: penCol, width: getStickyLogicalStrokeWidth('pen'), screenWidth: currentPenWidth };
+    }
+
+    function syncStickySharedToolUI() {
+      const btn = document.getElementById('sc-shared-btn');
+      const dot = document.getElementById('sc-shared-dot');
+      const lbl = document.getElementById('sc-shared-label');
+      const maskBtn = document.getElementById('sc-mask');
+      const imgBtn = document.getElementById('sc-move-img');
+
+      if (maskBtn) maskBtn.classList.toggle('s-active', stickyMode === 'mask');
+      if (imgBtn) imgBtn.classList.toggle('s-active', stickyMode === 'move-img');
+
+      const eff = getStickyEffectiveTool();
+      if (btn) btn.classList.toggle('s-active', stickyMode === 'shared');
+
+      if (dot && lbl) {
+        if (stickyMode === 'mask') {
+          dot.style.background = '#3F51B5';
+          lbl.innerText = '🎭 遮罩中(點此回筆)';
+        } else if (stickyMode === 'move-img') {
+          dot.style.background = '#2196F3';
+          lbl.innerText = '👆 調圖中(點此回筆)';
+        } else if (eff.mode === 'eraser') {
+          dot.style.background = '#fff';
+          lbl.innerText = `🧽 共用擦子 ${eff.screenWidth}px`;
+        } else if (eff.mode === 'highlighter') {
+          dot.style.background = eff.color;
+          lbl.innerText = `🖍️ 共用螢光 ${eff.screenWidth}px`;
+        } else if (eff.mode === 'line') {
+          dot.style.background = eff.color;
+          lbl.innerText = `📏 共用直線 ${eff.screenWidth}px`;
+        } else if (eff.mode === 'shape') {
+          dot.style.background = eff.color;
+          const shapeNames = { 'circle': '圓形', 'right-tri': '直角△', 'triangle': '三角形', 'square': '正方形', 'axis': '坐標軸' };
+          lbl.innerText = `📐 共用${shapeNames[eff.shape] || '幾何'} ${eff.screenWidth}px`;
+        } else {
+          dot.style.background = eff.color;
+          lbl.innerText = `✏️ 共用畫筆 ${eff.screenWidth}px`;
+        }
+      }
+
+      if (stickyCanvas) {
+        stickyCanvas.style.cursor = (stickyMode === 'mask') ? 'cell' : ((stickyMode === 'move-img') ? 'default' : 'crosshair');
+      }
+
+      // 學生端極簡筆記列與共用筆狀態雙向同步
+      if (!isTeacher) {
+        document.querySelectorAll('#sticky-student-mini-bar .stu-mini-dot, #sticky-student-mini-bar .stu-mini-btn').forEach(el => el.classList.remove('s-active'));
+        if (eff.mode === 'eraser') {
+          document.getElementById('stu-sc-eraser')?.classList.add('s-active');
+        } else {
+          const colLow = String(eff.color || '').toLowerCase();
+          if (colLow === 'black' || colLow === '#111' || colLow === '#000') {
+            document.getElementById('stu-sc-black')?.classList.add('s-active');
+          } else if (colLow === 'red' || colLow === '#e53935') {
+            document.getElementById('stu-sc-red')?.classList.add('s-active');
+          } else if (colLow === 'blue' || colLow === '#1e88e5') {
+            document.getElementById('stu-sc-blue')?.classList.add('s-active');
+          }
+        }
+      }
+    }
+
+    // 啟動時同步共用粗細滑桿與筆記共用指示狀態
     (function initSavedPenPrefsUI() {
-      const btn = document.getElementById('sc-width-btn');
-      if (btn) btn.innerText = stickyPenWidthLabels[stickyPenWidthIdx] || '粗細:細';
       syncStrokeSliderUI();
+      syncStickySharedToolUI();
     })();
 
-    // 【優化4】：學生端極簡筆記筆色、橡皮擦與專屬復原（僅退回自己寫的筆跡）
+    // 【優化4 + v16.4 共用同步】：學生端極簡筆記列直接更新共用筆狀態（主白板未鎖時兩邊同步；主白板鎖定時仍可獨立切換）
     function setStudentStickyPen(col, btnEl) {
       if (!canWriteInStickyNote()) return;
-      stickyMode = 'pen';
-      stickyColor = col;
-      document.querySelectorAll('#sticky-student-mini-bar .stu-mini-dot, #sticky-student-mini-bar .stu-mini-btn').forEach(el => el.classList.remove('s-active'));
-      if (btnEl) btnEl.classList.add('s-active');
+      const mapToMain = { '#111': 'black', '#e53935': 'red', '#1e88e5': 'blue' };
+      const sharedCol = mapToMain[col] || col;
+      stickyMode = 'shared';
+      stickyColor = sharedCol;
+      if (!isLocked) {
+        const mainBtn = getColorBtnByColor(sharedCol);
+        setColor(sharedCol, mainBtn);
+      } else {
+        currentMode = 'pen';
+        currentColor = sharedCol;
+        lastPenColor = sharedCol;
+        syncStickySharedToolUI();
+      }
     }
 
     function setStudentStickyEraser(btnEl) {
       if (!canWriteInStickyNote()) return;
       if (!isTeacher && !allowStudentEraser) return showCopyToast("🚫 老師目前暫時關閉學生橡皮擦");
-      if (stickyMode === 'eraser') {
-        const blueDot = document.getElementById('stu-sc-blue');
-        setStudentStickyPen(stickyColor || '#1e88e5', blueDot);
+      const eff = getStickyEffectiveTool();
+      if (eff.mode === 'eraser') {
+        const fallbackCol = lastPenColor || 'blue';
+        setStudentStickyPen(fallbackCol, null);
         return;
       }
-      stickyMode = 'eraser';
-      document.querySelectorAll('#sticky-student-mini-bar .stu-mini-dot, #sticky-student-mini-bar .stu-mini-btn').forEach(el => el.classList.remove('s-active'));
-      if (btnEl) btnEl.classList.add('s-active');
+      stickyMode = 'shared';
+      if (!isLocked) {
+        setColor('white', document.getElementById('btn-eraser'));
+      } else {
+        currentMode = 'pen';
+        currentColor = 'white';
+        syncStickySharedToolUI();
+      }
     }
 
     function undoStudentOwnStickyStroke() {
@@ -6513,11 +6616,6 @@
       }
       const lastKey = ownKeys.pop();
       boardRef.child(`stickyPages/${pid}/drawing/${lastKey}`).remove();
-    }
-
-    function getStickyColorDotByColor(col) {
-      const m = { '#111': 'sc-black', '#e53935': 'sc-red', '#1e88e5': 'sc-blue', '#2e7d32': 'sc-green', '#f57c00': 'sc-orange' };
-      return document.getElementById(m[col] || 'sc-black');
     }
 
     function toggleStickyToolbarCollapse() {
@@ -6535,70 +6633,30 @@
       btn.disabled = (stack.length === 0);
     }
 
-    function setStickyColor(col, dotEl) {
-      if (!isTeacher && isLocked) return;
-      stickyColor = col;
-      // 若正在畫直線，換顏色後維持直線工具方便畫不同顏色的輔助線；其餘模式則直接切回畫筆
-      const nextMode = (stickyMode === 'line') ? 'line' : 'pen';
-      setStickyTool(nextMode, col, nextMode === 'line' ? document.getElementById('sc-line') : document.getElementById('sc-pen-btn'));
-    }
-
-    function toggleStickyHighlighter() {
-      if (!isTeacher && isLocked) return;
-      if (stickyMode === 'highlighter') {
-        stickyHlColorIdx = (stickyHlColorIdx + 1) % stickyHlColors.length;
-      }
-      const btn = document.getElementById('sc-hl');
-      if (btn) {
-        btn.innerText = stickyHlLabels[stickyHlColorIdx];
-        btn.style.background = stickyHlColors[stickyHlColorIdx];
-      }
-      setStickyTool('highlighter', null, btn);
-    }
-
     function setStickyTool(mode, color, btnEl) {
       if (!isTeacher && isLocked) return;
-      if ((mode === 'mask' || mode === 'line' || mode === 'eraser') && stickyMode === mode && !color) {
-        mode = 'pen';
-        color = stickyColor || '#111';
-        btnEl = document.getElementById('sc-pen-btn');
+      const normalized = (mode === 'pen') ? 'shared' : mode;
+      if ((normalized === 'mask' || normalized === 'move-img') && stickyMode === normalized) {
+        stickyMode = 'shared';
+      } else {
+        stickyMode = normalized;
       }
-      stickyMode = mode;
-      if (color && color !== 'white') stickyColor = color;
-      if (mode !== 'move-img') lastStickyPastedImgKey = null;
-
-      document.querySelectorAll('.s-color-dot, #sc-pen-btn, #sc-line, #sc-hl, #sc-eraser, #sc-mask, #sc-move-img').forEach(el => el.classList.remove('s-active'));
-      const hlBtn = document.getElementById('sc-hl');
-      if (hlBtn && mode !== 'highlighter') {
-        hlBtn.style.background = '#fff';
-        hlBtn.innerText = '🖍️ 螢光';
-      }
-
-      if (mode === 'pen') {
-        document.getElementById('sc-pen-btn')?.classList.add('s-active');
-        getStickyColorDotByColor(stickyColor)?.classList.add('s-active');
-      } else if (mode === 'line') {
-        document.getElementById('sc-line')?.classList.add('s-active');
-        getStickyColorDotByColor(stickyColor)?.classList.add('s-active');
-      } else if (btnEl) {
-        btnEl.classList.add('s-active');
-      }
-
-      stickyCanvas.style.cursor = (mode === 'mask') ? 'cell' : ((mode === 'move-img') ? 'default' : 'crosshair');
+      if (stickyMode !== 'move-img') lastStickyPastedImgKey = null;
+      syncStickySharedToolUI();
       renderCurrentStickyImages(true);
     }
 
     function toggleStickyImgEditMode() {
       if (!isTeacher && isLocked) return;
       if (stickyMode === 'move-img') {
-        setStickyTool('pen', stickyColor || '#111', document.getElementById('sc-pen-btn'));
+        setStickyTool('shared');
       } else {
         const imgs = getActiveStickyPageData().images;
         if (!imgs || Object.keys(imgs).length === 0) {
           showCopyToast("⚠️ 這一頁還沒有貼圖，請先點「📋 貼截圖」或用 AI 套索「📓 貼到筆記」");
           return;
         }
-        setStickyTool('move-img', null, document.getElementById('sc-move-img'));
+        setStickyTool('move-img');
         showCopyToast("👆 調圖模式：可直接拖曳圖片移動，或拉右下角藍色「↘」自由縮放大小！");
       }
     }
@@ -6615,10 +6673,8 @@
       if (!isTeacher && isLocked) return;
       const willShow = stickyNote.style.display !== 'flex';
       if (willShow) {
-        stickyMode = 'pen';
-        document.querySelectorAll('.s-color-dot, #sc-pen-btn, #sc-line, #sc-hl, #sc-eraser, #sc-mask, #sc-move-img').forEach(el => el.classList.remove('s-active'));
-        document.getElementById('sc-pen-btn')?.classList.add('s-active');
-        getStickyColorDotByColor(stickyColor)?.classList.add('s-active');
+        stickyMode = 'shared';
+        syncStickySharedToolUI();
       }
       boardRef.child('stickyState/visible').set(willShow);
     }
@@ -6784,7 +6840,7 @@
         currentPageId: targetPageId
       });
       closeSavedNotebooksModal();
-      setStickyTool('pen', stickyColor || '#111', document.getElementById('sc-pen-btn'));
+      setStickyTool('shared');
       updateStickyAutoSaveBadge(`💾 已載入：${activeSavedNotebookName}`);
       showCopyToast(`📂 已載入「${activeSavedNotebookName}」，後續修改將自動同步保存！`);
     }
@@ -7450,8 +7506,16 @@
         const prevCanWrite = stickyStudentCanWrite;
         stickyStudentCanWrite = (st.studentCanWrite === true);
         if (!isTeacher && stickyStudentCanWrite !== prevCanWrite) {
-          stickyMode = 'pen';
-          if (!stickyColor || stickyColor === 'white') stickyColor = '#1e88e5';
+          stickyMode = 'shared';
+          if (stickyStudentCanWrite && currentColor === 'white' && !allowStudentEraser) {
+            currentColor = lastPenColor || 'blue';
+          } else if (stickyStudentCanWrite && isLocked && currentColor === 'black' && lastPenColor === 'black') {
+            // 學生首次單獨被開放寫筆記時，預設藍筆以區分老師黑字
+            currentMode = 'pen';
+            currentColor = 'blue';
+            lastPenColor = 'blue';
+          }
+          syncStickySharedToolUI();
         }
 
         const pCls = st.paper || 'paper-lined';
@@ -7635,17 +7699,28 @@
       sCtx.restore();
     }
 
-    function drawStickyLiveHighlighterPreview() {
+    function drawStickyLiveShapePreview(shape, p1, p2, strokeColor, strokeWidth) {
+      clearStickyLiveCanvas();
+      const scaleX = stickyCanvas.width / stickyLogicalW;
+      const scaleY = stickyCanvas.height / stickyLogicalH;
+      sCtx.save();
+      sCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+      renderShapeToContext(sCtx, shape, p1.x, p1.y, p2.x, p2.y, strokeColor, strokeWidth);
+      sCtx.restore();
+    }
+
+    function drawStickyLiveHighlighterPreview(hlColorOverride = null, hlWidthOverride = null) {
       clearStickyLiveCanvas();
       if (!stickyStartPt || !stickyLastPt) return;
       const scaleX = stickyCanvas.width / stickyLogicalW;
       const scaleY = stickyCanvas.height / stickyLogicalH;
-      const hlCol = stickyHlColors[stickyHlColorIdx] || '#ffeb3b';
+      const hlCol = hlColorOverride || lastHighlighterColor || '#ffeb3b';
+      const hlW = hlWidthOverride || getStickyLogicalStrokeWidth('highlighter');
       sCtx.save();
       sCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       sCtx.globalAlpha = 0.42;
       sCtx.strokeStyle = hlCol;
-      sCtx.lineWidth = 22;
+      sCtx.lineWidth = hlW;
       sCtx.lineCap = 'square';
       sCtx.lineJoin = 'round';
       sCtx.beginPath();
@@ -7702,27 +7777,42 @@
       return key;
     }
 
+    let activeStickyStrokeTool = null;
+
     function commitActiveStickyStroke() {
       if (stickyHlStraightTimer) { clearTimeout(stickyHlStraightTimer); stickyHlStraightTimer = null; }
       let committed = false;
       const pid = currentStickyPageId;
+      const tool = activeStickyStrokeTool || getStickyEffectiveTool();
 
-      if (stickyMode === 'line' && stickyStartPt && stickyLastPt) {
+      if (tool.mode === 'line' && stickyStartPt && stickyLastPt) {
         if (Math.hypot(stickyLastPt.x - stickyStartPt.x, stickyLastPt.y - stickyStartPt.y) >= 2) {
-          const strokeW = stickyPenWidths[stickyPenWidthIdx];
           pushStickyStrokeSmart(pid, {
             type: 'line',
             startX: stickyStartPt.x,
             startY: stickyStartPt.y,
             endX: stickyLastPt.x,
             endY: stickyLastPt.y,
-            color: stickyColor,
-            width: strokeW
+            color: tool.color,
+            width: tool.width
           });
           committed = true;
         }
-      } else if (stickyMode === 'highlighter' && stickyStartPt && stickyLastPt) {
-        const hlCol = stickyHlColors[stickyHlColorIdx] || '#ffeb3b';
+      } else if (tool.mode === 'shape' && stickyStartPt && stickyLastPt) {
+        if (Math.hypot(stickyLastPt.x - stickyStartPt.x, stickyLastPt.y - stickyStartPt.y) >= 4) {
+          pushStickyStrokeSmart(pid, {
+            type: 'shape',
+            shape: tool.shape || 'circle',
+            startX: stickyStartPt.x,
+            startY: stickyStartPt.y,
+            endX: stickyLastPt.x,
+            endY: stickyLastPt.y,
+            color: tool.color,
+            width: tool.width
+          });
+          committed = true;
+        }
+      } else if (tool.mode === 'highlighter' && stickyStartPt && stickyLastPt) {
         let compactPts = [];
         if (isStickyHlStraightened) {
           let endY = stickyLastPt.y;
@@ -7730,8 +7820,8 @@
             endY = stickyStartPt.y;
           }
           compactPts = [
-            Math.round(stickyStartPt.x * 2) / 2, Math.round(stickyStartPt.y * 2) / 2,
-            Math.round(stickyLastPt.x * 2) / 2, Math.round(endY * 2) / 2
+            Math.round(stickyStartPt.x * 5) / 5, Math.round(stickyStartPt.y * 5) / 5,
+            Math.round(stickyLastPt.x * 5) / 5, Math.round(endY * 5) / 5
           ];
         } else if (currentStickyPath.length > 0) {
           compactPts = packPointsCompact(currentStickyPath);
@@ -7740,25 +7830,25 @@
           pushStickyStrokeSmart(pid, {
             type: 'highlighter',
             pts: compactPts,
-            color: hlCol,
-            width: 22
+            color: tool.color,
+            width: tool.width
           });
           committed = true;
         }
       } else if (currentStickyPath.length > 0) {
-        if (!isTeacher && stickyMode === 'eraser' && !allowStudentEraser) {
+        if (!isTeacher && tool.mode === 'eraser' && !allowStudentEraser) {
           currentStickyPath = [];
+          activeStickyStrokeTool = null;
           clearStickyLiveCanvas();
           return;
         }
-        const strokeW = (stickyMode === 'eraser') ? 32 : stickyPenWidths[stickyPenWidthIdx];
         const compactPts = packPointsCompact(currentStickyPath);
         pushStickyStrokeSmart(pid, {
           type: 'path',
           pts: compactPts,
-          color: (stickyMode === 'eraser') ? 'eraser' : stickyColor,
-          width: strokeW
-        }, stickyMode === 'eraser');
+          color: (tool.mode === 'eraser') ? 'eraser' : tool.color,
+          width: tool.width
+        }, tool.mode === 'eraser');
         committed = true;
       }
 
@@ -7772,6 +7862,7 @@
       stickyStartPt = null;
       stickyLastPt = null;
       stickySmoothedPt = null;
+      activeStickyStrokeTool = null;
       isStickyHlStraightened = false;
       clearStickyLiveCanvas();
     }
@@ -7803,7 +7894,7 @@
       e.stopPropagation();
 
       if (stickyMode === 'move-img') {
-        setStickyTool('pen', stickyColor || '#111', document.getElementById('sc-pen-btn'));
+        setStickyTool('shared');
       }
       if (lastStickyPastedImgKey) {
         lastStickyPastedImgKey = null;
@@ -7833,7 +7924,10 @@
       stickyRectCache = stickyCanvas.getBoundingClientRect();
       const p = getStickyPos(e);
 
-      if (stickyMode === 'mask' && isTeacher) {
+      const tool = getStickyEffectiveTool();
+      activeStickyStrokeTool = tool;
+
+      if (tool.mode === 'mask' && isTeacher) {
         stickyMaskStart = p;
         stickyMaskPreview.style.left = (p.x / stickyLogicalW * 100) + '%';
         stickyMaskPreview.style.top = (p.y / stickyLogicalH * 100) + '%';
@@ -7848,15 +7942,16 @@
       stickySmoothedPt = { x: p.x, y: p.y };
       currentStickyPath = [p];
 
-      if (stickyMode === 'line') {
-        drawStickyLiveLinePreview(p, p, stickyColor, stickyPenWidths[stickyPenWidthIdx]);
-      } else if (stickyMode === 'highlighter') {
-        drawStickyLiveHighlighterPreview();
+      if (tool.mode === 'line') {
+        drawStickyLiveLinePreview(p, p, tool.color, tool.width);
+      } else if (tool.mode === 'shape') {
+        drawStickyLiveShapePreview(tool.shape, p, p, tool.color, tool.width);
+      } else if (tool.mode === 'highlighter') {
+        drawStickyLiveHighlighterPreview(tool.color, tool.width);
       } else {
-        const strokeW = (stickyMode === 'eraser') ? 32 : stickyPenWidths[stickyPenWidthIdx];
-        const liveCol = (stickyMode === 'eraser') ? 'eraser' : stickyColor;
+        const liveCol = (tool.mode === 'eraser') ? 'eraser' : tool.color;
         clearStickyLiveCanvas();
-        drawStickyLiveSegment(p, null, null, liveCol, strokeW);
+        drawStickyLiveSegment(p, null, null, liveCol, tool.width);
       }
     }, { passive: false });
 
@@ -7867,7 +7962,9 @@
       e.preventDefault();
       resetStickyWatchdog();
 
-      if (stickyMode === 'mask' && stickyMaskStart) {
+      const tool = activeStickyStrokeTool || getStickyEffectiveTool();
+
+      if (tool.mode === 'mask' && stickyMaskStart) {
         const p = getStickyPos(e);
         const x = Math.min(stickyMaskStart.x, p.x);
         const y = Math.min(stickyMaskStart.y, p.y);
@@ -7880,14 +7977,21 @@
         return;
       }
 
-      if (stickyMode === 'line' && stickyStartPt) {
+      if (tool.mode === 'line' && stickyStartPt) {
         const p = getStickyPos(e);
         stickyLastPt = p;
-        drawStickyLiveLinePreview(stickyStartPt, p, stickyColor, stickyPenWidths[stickyPenWidthIdx]);
+        drawStickyLiveLinePreview(stickyStartPt, p, tool.color, tool.width);
         return;
       }
 
-      if (stickyMode === 'highlighter' && stickyStartPt) {
+      if (tool.mode === 'shape' && stickyStartPt) {
+        const p = getStickyPos(e);
+        stickyLastPt = p;
+        drawStickyLiveShapePreview(tool.shape, stickyStartPt, p, tool.color, tool.width);
+        return;
+      }
+
+      if (tool.mode === 'highlighter' && stickyStartPt) {
         const rawEvs = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null; const events = (rawEvs && rawEvs.length > 0) ? rawEvs : [e];
         let moved = false;
         for (let i = 0; i < events.length; i++) {
@@ -7901,20 +8005,20 @@
         if (moved && !isStickyHlStraightened) {
           if (stickyHlStraightTimer) clearTimeout(stickyHlStraightTimer);
           stickyHlStraightTimer = setTimeout(() => {
-            if (isStickyDrawing && stickyMode === 'highlighter' && stickyStartPt && stickyLastPt && Math.hypot(stickyLastPt.x - stickyStartPt.x, stickyLastPt.y - stickyStartPt.y) > 25) {
+            const curT = activeStickyStrokeTool || getStickyEffectiveTool();
+            if (isStickyDrawing && curT.mode === 'highlighter' && stickyStartPt && stickyLastPt && Math.hypot(stickyLastPt.x - stickyStartPt.x, stickyLastPt.y - stickyStartPt.y) > 25) {
               isStickyHlStraightened = true;
-              drawStickyLiveHighlighterPreview();
+              drawStickyLiveHighlighterPreview(curT.color, curT.width);
             }
           }, 350);
         }
-        drawStickyLiveHighlighterPreview();
+        drawStickyLiveHighlighterPreview(tool.color, tool.width);
         return;
       }
 
       const rawEvs = (typeof e.getCoalescedEvents === 'function') ? e.getCoalescedEvents() : null; const events = (rawEvs && rawEvs.length > 0) ? rawEvs : [e];
       const isApplePencil = (e.pointerType === 'pen' || activeStickyType === 'pen');
-      const strokeW = (stickyMode === 'eraser') ? 32 : stickyPenWidths[stickyPenWidthIdx];
-      const liveCol = (stickyMode === 'eraser') ? 'eraser' : stickyColor;
+      const liveCol = (tool.mode === 'eraser') ? 'eraser' : tool.color;
 
       for (let i = 0; i < events.length; i++) {
         const raw = getStickyPos(events[i]);
@@ -7928,9 +8032,9 @@
           stickyLastPt = pt;
           const len = currentStickyPath.length;
           if (len === 2) {
-            drawStickyLiveSegment(currentStickyPath[0], currentStickyPath[1], null, liveCol, strokeW);
+            drawStickyLiveSegment(currentStickyPath[0], currentStickyPath[1], null, liveCol, tool.width);
           } else if (len >= 3) {
-            drawStickyLiveSegment(currentStickyPath[len - 3], currentStickyPath[len - 2], currentStickyPath[len - 1], liveCol, strokeW);
+            drawStickyLiveSegment(currentStickyPath[len - 3], currentStickyPath[len - 2], currentStickyPath[len - 1], liveCol, tool.width);
           }
         }
       }
@@ -7942,28 +8046,30 @@
       if (e.pointerType === 'pen') lastPenActiveTime = Date.now();
       if (stickyWatchdogTimer) { clearTimeout(stickyWatchdogTimer); stickyWatchdogTimer = null; }
       const endPos = (e.type === 'pointercancel' && stickyLastPt) ? stickyLastPt : getStickyPos(e);
+      const tool = activeStickyStrokeTool || getStickyEffectiveTool();
       isStickyDrawing = false; activeStickyPointerId = null; activeStickyType = null; stickyRectCache = null;
 
-      if (stickyMode === 'mask' && stickyMaskStart) {
+      if (tool.mode === 'mask' && stickyMaskStart) {
         stickyMaskPreview.style.display = 'none';
         const x = Math.max(0, Math.round(Math.min(stickyMaskStart.x, endPos.x)));
         const y = Math.max(0, Math.round(Math.min(stickyMaskStart.y, endPos.y)));
         const w = Math.round(Math.abs(endPos.x - stickyMaskStart.x));
         const h = Math.round(Math.abs(endPos.y - stickyMaskStart.y));
         stickyMaskStart = null;
+        activeStickyStrokeTool = null;
         if (w > 24 && h > 18) {
           boardRef.child(`stickyPages/${currentStickyPageId}/masks`).push({
             x, y, w, h, revealed: false
           });
           scheduleAutoSaveStickyBackup();
           showCopyToast("🎭 已在筆記頁蓋上隱形遮罩！學生完全看不到，點角落「💡」即可揭曉");
-          setStickyTool('pen', stickyColor || '#111', document.getElementById('sc-pen-btn'));
+          setStickyTool('shared');
         }
         return;
       }
 
       if (endPos && !isNaN(endPos.x) && !isNaN(endPos.y)) {
-        if (stickyMode === 'line') {
+        if (tool.mode === 'line' || tool.mode === 'shape') {
           stickyLastPt = endPos;
         } else {
           const liftDist = stickyLastPt ? Math.hypot(endPos.x - stickyLastPt.x, endPos.y - stickyLastPt.y) : 0;
@@ -8002,6 +8108,12 @@
         if (currentColor === '#ffeb3b') document.getElementById('f-hl-yellow')?.classList.add('f-active');
         else if (currentColor === '#69f0ae') document.getElementById('f-hl-green')?.classList.add('f-active');
         else if (currentColor === '#ff80ab') document.getElementById('f-hl-pink')?.classList.add('f-active');
+      }
+      if (window.__stickyModuleReady && (stickyMode === 'mask' || stickyMode === 'move-img') &&
+          (currentMode === 'pen' || currentMode === 'line' || currentMode === 'highlighter' || currentMode === 'shape')) {
+        stickyMode = 'shared';
+        lastStickyPastedImgKey = null;
+        renderCurrentStickyImages(true);
       }
       syncStrokeSliderUI();
     }
@@ -9589,8 +9701,8 @@
           if (typeof currentColor !== 'undefined' && currentColor === 'white' && typeof revertToPen === 'function') {
             revertToPen();
           }
-          if (window.__stickyModuleReady && typeof stickyMode !== 'undefined' && stickyMode === 'eraser') {
-            setStudentStickyPen(stickyColor || '#1e88e5', document.getElementById('stu-sc-blue'));
+          if (window.__stickyModuleReady && typeof syncStickySharedToolUI === 'function') {
+            syncStickySharedToolUI();
           }
         }
         updateUIState();
